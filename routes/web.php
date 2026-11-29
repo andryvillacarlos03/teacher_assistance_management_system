@@ -47,3 +47,4 @@ Route::middleware('auth')->group(function () {
 require __DIR__.'/auth.php';
 require __DIR__.'/setting.php';
 require __DIR__.'/student.php';
+require __DIR__.'/schedule.php';

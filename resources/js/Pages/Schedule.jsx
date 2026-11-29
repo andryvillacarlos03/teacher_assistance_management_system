@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import { CalendarDays, CalendarPlus, LayoutGrid, List, Pencil, Printer, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -9,16 +9,27 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { DAYS, initialSchedule, sections, subjects } from '@/data/scheduleSample';
 import AppLayout from '@/layouts/AppLayout';
 
 /* Theme: Navy #17324D | Teal #247A73 | Mint #E8F3F1 | Border #D8E0E8 | Gray #607184 | Danger #C65353 */
 
-/* ---------- helpers ---------- */
+/* ---------- constants & helpers ---------- */
 
-const START_HOUR = 7;
-const END_HOUR = 16;
 const HOUR_PX = 64;
+const MIN_START_HOUR = 7;
+const MIN_END_HOUR = 16;
+
+// Subjects have no color in the database, so colors are assigned from this palette.
+const PALETTE = [
+    { bg: '#E8F3F1', fg: '#17324D', border: '#247A73' },
+    { bg: '#E6EEF8', fg: '#17324D', border: '#3B6FB6' },
+    { bg: '#FBF1DC', fg: '#5C4310', border: '#C58A2B' },
+    { bg: '#F3E8F4', fg: '#4A2A50', border: '#8E5A9A' },
+    { bg: '#E4F2E9', fg: '#1D4D36', border: '#2E8B65' },
+    { bg: '#FBE9E9', fg: '#6B2A2A', border: '#C65353' },
+    { bg: '#EAEAF8', fg: '#2B2D5C', border: '#5F63B8' },
+    { bg: '#EEF0F2', fg: '#2F3B47', border: '#607184' },
+];
 
 const toMin = (t) => {
     const [h, m] = t.split(':').map(Number);
@@ -28,61 +39,80 @@ const fmt = (t) => {
     const [h, m] = t.split(':').map(Number);
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
 };
-const subjectOf = (id) => subjects.find((s) => s.id === id) ?? subjects[0];
-const dayShort = (n) => DAYS.find((d) => d.n === n)?.short;
+const sectionLabel = (s) => (s?.grade_level ? `${s.grade_level.name} – ${s.name}` : s?.name ?? '');
 
-/** Single teacher => any overlap on the same day is a conflict. Touching times (8:20 / 8:20) are allowed. */
-function findConflicts(form, entries, ignoreId) {
-    const out = [];
-    for (const e of entries) {
-        if (e.id === ignoreId) continue;
-        const sharedDays = e.days.filter((d) => form.days.includes(d));
-        if (!sharedDays.length) continue;
-        if (form.start < e.end && e.start < form.end) {
-            out.push({ entry: e, days: sharedDays });
+/**
+ * The database stores one row per day. The UI shows one "class" that repeats
+ * on several days, so rows with the same subject, section, times and room are grouped.
+ */
+function groupEntries(rows) {
+    const map = new Map();
+    for (const r of rows) {
+        const start = r.start_time.slice(0, 5);
+        const end = r.end_time.slice(0, 5);
+        const room = r.room ?? '';
+        const key = [r.subject_id, r.section_id, start, end, room].join('|');
+        if (!map.has(key)) {
+            map.set(key, {
+                key, ids: [], days: [], start, end, room,
+                subject_id: r.subject_id, section_id: r.section_id,
+                subject: r.subject, section: r.section,
+            });
         }
+        const g = map.get(key);
+        g.ids.push(r.id);
+        g.days.push(r.day_of_week);
     }
-    return out;
-}
-
-function validate(form, entries, ignoreId) {
-    const errors = {};
-    if (!form.subject) errors.subject = 'Choose a subject.';
-    if (!form.section) errors.section = 'Choose a section.';
-    if (!form.days.length) errors.days = 'Select at least one day.';
-    if (!form.start || !form.end) errors.time = 'Enter a start and end time.';
-    else if (form.end <= form.start) errors.time = 'End time must be later than start time.';
-    else if (toMin(form.start) < START_HOUR * 60 || toMin(form.end) > END_HOUR * 60)
-        errors.time = `Time must be between ${fmt('07:00')} and ${fmt('16:00')}.`;
-    if (!errors.time && !errors.days) {
-        const conflicts = findConflicts(form, entries, ignoreId);
-        if (conflicts.length) errors.conflicts = conflicts;
-    }
-    return errors;
+    return [...map.values()].map((g) => ({ ...g, days: g.days.sort((a, b) => a - b) }));
 }
 
 const selectCls =
     'h-9 w-full rounded-md border border-[#D8E0E8] bg-white px-3 text-sm text-[#17324D] ' +
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]';
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] disabled:cursor-not-allowed disabled:opacity-60';
 
 /* ---------- add / edit dialog ---------- */
 
-function ClassDialog({ open, onOpenChange, initial, entries, onSave }) {
-    const [form, setForm] = useState(
-        initial ?? { subject: '', section: '', room: '', days: [], start: '', end: '' },
-    );
-    const [errors, setErrors] = useState({});
-    const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, sections, subjects }) {
+    const form = useForm({
+        academic_year_id: academicYear.id,
+        section_id: initial ? String(initial.section_id) : '',
+        subject_id: initial ? String(initial.subject_id) : '',
+        days: initial?.days ?? [],
+        start_time: initial?.start ?? '',
+        end_time: initial?.end ?? '',
+        room: initial?.room ?? '',
+    });
+    const { data, setData, errors, processing } = form;
+
+    const section = sections.find((s) => String(s.id) === data.section_id);
+    // The backend requires the subject to belong to the section's grade level.
+    const subjectOptions = section ? subjects.filter((s) => s.grade_level_id === section.grade_level_id) : [];
+
+    const changeSection = (value) => {
+        const next = sections.find((s) => String(s.id) === value);
+        const stillValid = next && subjects.some(
+            (s) => String(s.id) === data.subject_id && s.grade_level_id === next.grade_level_id,
+        );
+        setData((d) => ({ ...d, section_id: value, subject_id: stillValid ? d.subject_id : '' }));
+    };
+
     const toggleDay = (n) =>
-        set('days', form.days.includes(n) ? form.days.filter((d) => d !== n) : [...form.days, n].sort());
+        setData('days', data.days.includes(n) ? data.days.filter((d) => d !== n) : [...data.days, n].sort((a, b) => a - b));
 
     const submit = (e) => {
         e.preventDefault();
-        const errs = validate(form, entries, initial?.id);
-        setErrors(errs);
-        if (Object.keys(errs).length) return;
-        onSave({ ...form, id: initial?.id ?? Date.now() });
+        const options = {
+            preserveScroll: true,
+            onSuccess: () => {
+                onOpenChange(false);
+                toast.success(initial ? 'Class updated.' : 'Class added to your timetable.');
+            },
+        };
+        if (initial) form.put(`/schedule/${initial.ids[0]}`, options);
+        else form.post('/schedule', options);
     };
+
+    const dayError = errors.days ?? Object.entries(errors).find(([k]) => k.startsWith('days.'))?.[1];
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -97,28 +127,34 @@ function ClassDialog({ open, onOpenChange, initial, entries, onSave }) {
                 <form onSubmit={submit} className="space-y-4" noValidate>
                     <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
-                            <Label htmlFor="subject">Subject</Label>
-                            <select id="subject" className={selectCls} value={form.subject} onChange={(e) => set('subject', e.target.value)}>
-                                <option value="">Select subject</option>
-                                {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            <Label htmlFor="section">Section</Label>
+                            <select id="section" className={selectCls} value={data.section_id} onChange={(e) => changeSection(e.target.value)}>
+                                <option value="">Select section</option>
+                                {sections.map((s) => <option key={s.id} value={s.id}>{sectionLabel(s)}</option>)}
                             </select>
-                            {errors.subject && <p className="text-sm text-[#C65353]">{errors.subject}</p>}
+                            {errors.section_id && <p className="text-sm text-[#C65353]">{errors.section_id}</p>}
                         </div>
                         <div className="space-y-1.5">
-                            <Label htmlFor="section">Section</Label>
-                            <select id="section" className={selectCls} value={form.section} onChange={(e) => set('section', e.target.value)}>
-                                <option value="">Select section</option>
-                                {sections.map((s) => <option key={s} value={s}>{s}</option>)}
+                            <Label htmlFor="subject">Subject</Label>
+                            <select
+                                id="subject"
+                                className={selectCls}
+                                value={data.subject_id}
+                                disabled={!section}
+                                onChange={(e) => setData('subject_id', e.target.value)}
+                            >
+                                <option value="">{section ? 'Select subject' : 'Choose a section first'}</option>
+                                {subjectOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
-                            {errors.section && <p className="text-sm text-[#C65353]">{errors.section}</p>}
+                            {errors.subject_id && <p className="text-sm text-[#C65353]">{errors.subject_id}</p>}
                         </div>
                     </div>
 
                     <fieldset className="space-y-1.5">
                         <legend className="text-sm font-medium">Repeats on</legend>
                         <div className="flex flex-wrap gap-2">
-                            {DAYS.map((d) => {
-                                const on = form.days.includes(d.n);
+                            {dayList.map((d) => {
+                                const on = data.days.includes(d.n);
                                 return (
                                     <button
                                         key={d.n}
@@ -134,42 +170,37 @@ function ClassDialog({ open, onOpenChange, initial, entries, onSave }) {
                                 );
                             })}
                         </div>
-                        {errors.days && <p className="text-sm text-[#C65353]">{errors.days}</p>}
+                        {dayError && <p className="text-sm text-[#C65353]">{dayError}</p>}
                     </fieldset>
 
                     <div className="grid gap-4 sm:grid-cols-3">
                         <div className="space-y-1.5">
                             <Label htmlFor="start">Start</Label>
-                            <Input id="start" type="time" step="300" value={form.start} onChange={(e) => set('start', e.target.value)} />
+                            <Input id="start" type="time" step="300" value={data.start_time} onChange={(e) => setData('start_time', e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="end">End</Label>
-                            <Input id="end" type="time" step="300" value={form.end} onChange={(e) => set('end', e.target.value)} />
+                            <Input id="end" type="time" step="300" value={data.end_time} onChange={(e) => setData('end_time', e.target.value)} />
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="room">Room</Label>
-                            <Input id="room" placeholder="Room 12" value={form.room} onChange={(e) => set('room', e.target.value)} />
+                            <Input id="room" placeholder="Room 12" value={data.room} onChange={(e) => setData('room', e.target.value)} />
+                            {errors.room && <p className="text-sm text-[#C65353]">{errors.room}</p>}
                         </div>
                     </div>
-                    {errors.time && <p className="text-sm text-[#C65353]">{errors.time}</p>}
 
-                    {errors.conflicts && (
+                    {/* Conflict messages from the server arrive on start_time */}
+                    {errors.start_time && (
                         <div role="alert" className="rounded-md border border-[#C65353]/40 bg-[#F9E6E6] p-3 text-sm text-[#A63F3F]">
-                            <p className="font-medium">This overlaps with another class:</p>
-                            <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                                {errors.conflicts.slice(0, 3).map((c) => (
-                                    <li key={c.entry.id}>
-                                        {subjectOf(c.entry.subject).name}, {c.entry.section} on {c.days.map(dayShort).join(', ')} ({fmt(c.entry.start)}–{fmt(c.entry.end)})
-                                    </li>
-                                ))}
-                            </ul>
+                            {errors.start_time}
                         </div>
                     )}
+                    {errors.end_time && <p className="text-sm text-[#C65353]">{errors.end_time}</p>}
 
                     <DialogFooter className="gap-2 sm:gap-0">
                         <Button type="button" variant="outline" className="border-[#D8E0E8]" onClick={() => onOpenChange(false)}>Cancel</Button>
-                        <Button type="submit" className="bg-[#247A73] text-white hover:bg-[#1d6560]">
-                            {initial ? 'Save changes' : 'Add class'}
+                        <Button type="submit" disabled={processing} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
+                            {processing ? 'Saving…' : initial ? 'Save changes' : 'Add class'}
                         </Button>
                     </DialogFooter>
                 </form>
@@ -180,17 +211,17 @@ function ClassDialog({ open, onOpenChange, initial, entries, onSave }) {
 
 /* ---------- weekly grid ---------- */
 
-function WeekGrid({ entries, todayN, onSelect }) {
-    const hours = Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i);
-    const totalH = (END_HOUR - START_HOUR) * HOUR_PX;
-    const cols = 'grid grid-cols-[56px_repeat(5,minmax(0,1fr))]';
+function WeekGrid({ entries, dayList, colors, todayN, range, onSelect }) {
+    const hours = Array.from({ length: range.end - range.start }, (_, i) => range.start + i);
+    const totalH = (range.end - range.start) * HOUR_PX;
+    const cols = { gridTemplateColumns: `56px repeat(${dayList.length}, minmax(0, 1fr))` };
 
     return (
         <div className="overflow-x-auto rounded-lg border border-[#D8E0E8] bg-white shadow-sm print:overflow-visible print:shadow-none">
             <div className="min-w-[760px] print:min-w-0">
-                <div className={`${cols} border-b border-[#D8E0E8] bg-[#F8FAFC]`}>
+                <div className="grid border-b border-[#D8E0E8] bg-[#F8FAFC]" style={cols}>
                     <div />
-                    {DAYS.map((d) => (
+                    {dayList.map((d) => (
                         <div key={d.n} className="border-l border-[#D8E0E8] px-2 py-2 text-center text-sm font-semibold text-[#17324D]">
                             {d.long}
                             {d.n === todayN && (
@@ -200,7 +231,7 @@ function WeekGrid({ entries, todayN, onSelect }) {
                     ))}
                 </div>
 
-                <div className={cols}>
+                <div className="grid" style={cols}>
                     <div className="relative" style={{ height: totalH }}>
                         {hours.map((h, i) => (
                             <span key={h} className="absolute right-2 text-xs text-[#607184]" style={{ top: i * HOUR_PX + 3 }}>
@@ -209,7 +240,7 @@ function WeekGrid({ entries, todayN, onSelect }) {
                         ))}
                     </div>
 
-                    {DAYS.map((d) => (
+                    {dayList.map((d) => (
                         <div
                             key={d.n}
                             className={`relative border-l border-[#D8E0E8] ${d.n === todayN ? 'bg-[#F4FAF9]' : ''}`}
@@ -221,20 +252,20 @@ function WeekGrid({ entries, todayN, onSelect }) {
                             {entries
                                 .filter((e) => e.days.includes(d.n))
                                 .map((e) => {
-                                    const s = subjectOf(e.subject);
-                                    const top = ((toMin(e.start) - START_HOUR * 60) / 60) * HOUR_PX;
+                                    const c = colors[e.subject_id];
+                                    const top = ((toMin(e.start) - range.start * 60) / 60) * HOUR_PX;
                                     const height = ((toMin(e.end) - toMin(e.start)) / 60) * HOUR_PX - 2;
                                     return (
                                         <button
-                                            key={e.id}
+                                            key={e.key}
                                             type="button"
                                             onClick={() => onSelect(e)}
-                                            aria-label={`${s.name}, ${e.section}, ${fmt(e.start)} to ${fmt(e.end)}. Edit`}
+                                            aria-label={`${e.subject.name}, ${sectionLabel(e.section)}, ${fmt(e.start)} to ${fmt(e.end)}. Edit`}
                                             className="absolute inset-x-1 overflow-hidden rounded-md px-2 py-1 text-left text-xs shadow-sm hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]"
-                                            style={{ top, height, backgroundColor: s.bg, color: s.fg, borderLeft: `4px solid ${s.border}` }}
+                                            style={{ top, height, backgroundColor: c.bg, color: c.fg, borderLeft: `4px solid ${c.border}` }}
                                         >
-                                            <span className="block truncate text-sm font-semibold leading-tight">{s.name}</span>
-                                            <span className="block truncate">{e.section}{e.room ? ` · ${e.room}` : ''}</span>
+                                            <span className="block truncate text-sm font-semibold leading-tight">{e.subject.name}</span>
+                                            <span className="block truncate">{sectionLabel(e.section)}{e.room ? ` · ${e.room}` : ''}</span>
                                             {height > 70 && <span className="block truncate opacity-80">{fmt(e.start)} – {fmt(e.end)}</span>}
                                         </button>
                                     );
@@ -249,7 +280,7 @@ function WeekGrid({ entries, todayN, onSelect }) {
 
 /* ---------- single-day list ---------- */
 
-function DayList({ entries, day, onEdit, onDelete, onAdd }) {
+function DayList({ entries, day, colors, dayShort, onEdit, onDelete, onAdd }) {
     const items = entries
         .filter((e) => e.days.includes(day.n))
         .sort((a, b) => a.start.localeCompare(b.start));
@@ -268,28 +299,28 @@ function DayList({ entries, day, onEdit, onDelete, onAdd }) {
     return (
         <ul className="space-y-2">
             {items.map((e) => {
-                const s = subjectOf(e.subject);
+                const c = colors[e.subject_id];
                 return (
                     <li
-                        key={e.id}
+                        key={e.key}
                         className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-[#D8E0E8] bg-white px-3 py-3 shadow-sm"
-                        style={{ borderLeft: `4px solid ${s.border}` }}
+                        style={{ borderLeft: `4px solid ${c.border}` }}
                     >
                         <div className="w-28 shrink-0 text-sm">
                             <p className="font-medium text-[#17324D]">{fmt(e.start)}</p>
                             <p className="text-xs text-[#607184]">to {fmt(e.end)}</p>
                         </div>
                         <div className="min-w-0 flex-1">
-                            <p className="truncate font-medium text-[#17324D]">{s.name}</p>
+                            <p className="truncate font-medium text-[#17324D]">{e.subject.name}</p>
                             <p className="truncate text-sm text-[#607184]">
-                                {e.section}{e.room ? ` · ${e.room}` : ''} · repeats {e.days.map(dayShort).join(', ')}
+                                {sectionLabel(e.section)}{e.room ? ` · ${e.room}` : ''} · repeats {e.days.map(dayShort).join(', ')}
                             </p>
                         </div>
                         <div className="flex gap-1">
-                            <Button variant="ghost" size="icon" aria-label={`Edit ${s.name}`} onClick={() => onEdit(e)} className="text-[#607184] hover:bg-[#E8F3F1]">
+                            <Button variant="ghost" size="icon" aria-label={`Edit ${e.subject.name}`} onClick={() => onEdit(e)} className="text-[#607184] hover:bg-[#E8F3F1]">
                                 <Pencil className="size-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" aria-label={`Delete ${s.name}`} onClick={() => onDelete(e)} className="text-[#C65353] hover:bg-[#F9E6E6]">
+                            <Button variant="ghost" size="icon" aria-label={`Delete ${e.subject.name}`} onClick={() => onDelete(e)} className="text-[#C65353] hover:bg-[#F9E6E6]">
                                 <Trash2 className="size-4" />
                             </Button>
                         </div>
@@ -302,21 +333,55 @@ function DayList({ entries, day, onEdit, onDelete, onAdd }) {
 
 /* ---------- page ---------- */
 
-export default function Schedule() {
+export default function Schedule({ academicYear, academicYears, days, schedules, sections, subjects }) {
     const jsDay = new Date().getDay(); // 0 = Sunday
-    const todayN = jsDay >= 1 && jsDay <= 5 ? jsDay : 0;
+    const todayN = jsDay === 0 ? 7 : jsDay; // ISO: 1 = Monday ... 7 = Sunday
 
-    const [entries, setEntries] = useState(initialSchedule);
+    const entries = useMemo(() => groupEntries(Object.values(schedules ?? {}).flat()), [schedules]);
+
+    // Show Mon–Fri; add Saturday/Sunday only if something is scheduled then.
+    const dayList = useMemo(
+        () =>
+            Object.entries(days)
+                .map(([n, long]) => ({ n: Number(n), long, short: long.slice(0, 3) }))
+                .filter((d) => d.n <= 5 || entries.some((e) => e.days.includes(d.n))),
+        [days, entries],
+    );
+    const dayShort = (n) => dayList.find((d) => d.n === n)?.short ?? '';
+
+    const colors = useMemo(() => {
+        const sorted = [...subjects].sort((a, b) => a.id - b.id);
+        return Object.fromEntries(sorted.map((s, i) => [s.id, PALETTE[i % PALETTE.length]]));
+    }, [subjects]);
+
+    // The grid grows if a class starts before 7 AM or ends after 4 PM.
+    const range = useMemo(() => {
+        if (!entries.length) return { start: MIN_START_HOUR, end: MIN_END_HOUR };
+        const first = Math.min(...entries.map((e) => toMin(e.start)));
+        const last = Math.max(...entries.map((e) => toMin(e.end)));
+        return {
+            start: Math.min(MIN_START_HOUR, Math.floor(first / 60)),
+            end: Math.max(MIN_END_HOUR, Math.ceil(last / 60)),
+        };
+    }, [entries]);
+
     const [view, setView] = useState('week');
-    const [dayN, setDayN] = useState(todayN || 1);
+    const [dayN, setDayN] = useState(dayList.some((d) => d.n === todayN) ? todayN : dayList[0]?.n ?? 1);
     const [sectionFilter, setSectionFilter] = useState('all');
     const [dialog, setDialog] = useState({ open: false, entry: null, key: 0 });
     const [toDelete, setToDelete] = useState(null);
+    const [deleting, setDeleting] = useState(false);
 
     const visible = useMemo(
-        () => (sectionFilter === 'all' ? entries : entries.filter((e) => e.section === sectionFilter)),
+        () => (sectionFilter === 'all' ? entries : entries.filter((e) => String(e.section_id) === sectionFilter)),
         [entries, sectionFilter],
     );
+
+    const legend = useMemo(() => {
+        const seen = new Map();
+        visible.forEach((e) => seen.set(e.subject_id, e.subject));
+        return [...seen.values()];
+    }, [visible]);
 
     const stats = useMemo(() => {
         const sessions = visible.reduce((n, e) => n + e.days.length, 0);
@@ -326,20 +391,23 @@ export default function Schedule() {
 
     const openDialog = (entry = null) => setDialog((d) => ({ open: true, entry, key: d.key + 1 }));
 
-    const save = (entry) => {
-        const exists = entries.some((e) => e.id === entry.id);
-        setEntries((list) => (exists ? list.map((e) => (e.id === entry.id ? entry : e)) : [...list, entry]));
-        setDialog((d) => ({ ...d, open: false }));
-        toast.success(exists ? 'Class updated.' : 'Class added to your timetable.');
-    };
+    const changeYear = (id) =>
+        router.get('/schedule', { academic_year_id: id }, { preserveScroll: true, preserveState: false });
 
     const confirmDelete = () => {
-        setEntries((list) => list.filter((e) => e.id !== toDelete.id));
-        toast.success('Class removed.');
-        setToDelete(null);
+        setDeleting(true);
+        router.delete(`/schedule/${toDelete.ids[0]}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                toast.success('Class removed.');
+                setToDelete(null);
+            },
+            onFinish: () => setDeleting(false),
+        });
     };
 
-    const day = DAYS.find((d) => d.n === dayN);
+    const day = dayList.find((d) => d.n === dayN) ?? dayList[0];
+    const canEdit = !!academicYear;
 
     return (
         <AppLayout
@@ -350,7 +418,7 @@ export default function Schedule() {
                     <Button variant="outline" onClick={() => window.print()} className="border-[#D8E0E8] bg-white text-[#17324D] hover:bg-[#E8F3F1] print:hidden">
                         <Printer className="mr-2 size-4" aria-hidden />Print
                     </Button>
-                    <Button onClick={() => openDialog()} className="bg-[#247A73] text-white hover:bg-[#1d6560] print:hidden">
+                    <Button onClick={() => openDialog()} disabled={!canEdit} className="bg-[#247A73] text-white hover:bg-[#1d6560] print:hidden">
                         <CalendarPlus className="mr-2 size-4" aria-hidden />Add class
                     </Button>
                 </>
@@ -358,112 +426,150 @@ export default function Schedule() {
         >
             <Head title="Schedule" />
 
-            {/* Print-only heading */}
-            <div className="mb-4 hidden print:block">
-                <h2 className="text-xl font-semibold text-[#17324D]">Weekly Teaching Schedule</h2>
-                <p className="text-sm text-[#607184]">S.Y. 2026–2027{sectionFilter !== 'all' ? ` · ${sectionFilter}` : ''}</p>
-            </div>
+            {!academicYear ? (
+                <div className="rounded-lg border border-dashed border-[#D8E0E8] bg-white p-8 text-center">
+                    <p className="font-medium text-[#17324D]">No academic year is active.</p>
+                    <p className="mt-1 text-sm text-[#607184]">Set up an academic year, sections, and subjects before building your timetable.</p>
+                </div>
+            ) : (
+                <>
+                    {/* Print-only heading */}
+                    <div className="mb-4 hidden print:block">
+                        <h2 className="text-xl font-semibold text-[#17324D]">Weekly Teaching Schedule</h2>
+                        <p className="text-sm text-[#607184]">
+                            S.Y. {academicYear.name}
+                            {sectionFilter !== 'all' ? ` · ${sectionLabel(sections.find((s) => String(s.id) === sectionFilter))}` : ''}
+                        </p>
+                    </div>
 
-            <div className="space-y-4">
-                {/* Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-                    <div className="flex flex-wrap items-center gap-3">
-                        <div role="group" aria-label="Timetable view" className="inline-flex rounded-md border border-[#D8E0E8] bg-white p-0.5">
-                            {[
-                                { id: 'week', label: 'Week', icon: LayoutGrid },
-                                { id: 'day', label: 'Day', icon: List },
-                            ].map((v) => (
-                                <button
-                                    key={v.id}
-                                    type="button"
-                                    aria-pressed={view === v.id}
-                                    onClick={() => setView(v.id)}
-                                    className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] ${
-                                        view === v.id ? 'bg-[#247A73] text-white' : 'text-[#17324D] hover:bg-[#E8F3F1]'
-                                    }`}
-                                >
-                                    <v.icon className="size-4" aria-hidden />{v.label}
-                                </button>
-                            ))}
+                    <div className="space-y-4">
+                        {/* Toolbar */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <div role="group" aria-label="Timetable view" className="inline-flex rounded-md border border-[#D8E0E8] bg-white p-0.5">
+                                    {[
+                                        { id: 'week', label: 'Week', icon: LayoutGrid },
+                                        { id: 'day', label: 'Day', icon: List },
+                                    ].map((v) => (
+                                        <button
+                                            key={v.id}
+                                            type="button"
+                                            aria-pressed={view === v.id}
+                                            onClick={() => setView(v.id)}
+                                            className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] ${
+                                                view === v.id ? 'bg-[#247A73] text-white' : 'text-[#17324D] hover:bg-[#E8F3F1]'
+                                            }`}
+                                        >
+                                            <v.icon className="size-4" aria-hidden />{v.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <div className="w-52">
+                                    <label htmlFor="sectionFilter" className="sr-only">Filter by section</label>
+                                    <select id="sectionFilter" className={selectCls} value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)}>
+                                        <option value="all">All sections</option>
+                                        {sections.map((s) => <option key={s.id} value={s.id}>{sectionLabel(s)}</option>)}
+                                    </select>
+                                </div>
+
+                                {academicYears.length > 1 && (
+                                    <div className="w-40">
+                                        <label htmlFor="yearFilter" className="sr-only">Academic year</label>
+                                        <select id="yearFilter" className={selectCls} value={academicYear.id} onChange={(e) => changeYear(e.target.value)}>
+                                            {academicYears.map((y) => (
+                                                <option key={y.id} value={y.id}>{y.name}{y.is_active ? ' (active)' : ''}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+                            </div>
+
+                            <p className="flex items-center gap-2 text-sm text-[#607184]">
+                                <CalendarDays className="size-4" aria-hidden />
+                                {stats.sessions} classes per week · {stats.hours} teaching hours
+                            </p>
                         </div>
 
-                        <div className="w-48">
-                            <label htmlFor="sectionFilter" className="sr-only">Filter by section</label>
-                            <select id="sectionFilter" className={selectCls} value={sectionFilter} onChange={(e) => setSectionFilter(e.target.value)}>
-                                <option value="all">All sections</option>
-                                {sections.map((s) => <option key={s} value={s}>{s}</option>)}
-                            </select>
+                        {/* Subject legend */}
+                        {legend.length > 0 && (
+                            <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-[#607184]">
+                                {legend.map((s) => (
+                                    <li key={s.id} className="flex items-center gap-1.5">
+                                        <span className="size-3 rounded-sm" style={{ backgroundColor: colors[s.id].bg, border: `2px solid ${colors[s.id].border}` }} aria-hidden />
+                                        {s.name}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+
+                        {/* Empty state */}
+                        {entries.length === 0 && (
+                            <div className="rounded-lg border border-dashed border-[#D8E0E8] bg-white p-6 text-center print:hidden">
+                                <p className="text-sm text-[#607184]">Your timetable is empty. Add your first class to get started.</p>
+                            </div>
+                        )}
+
+                        {/* Week view (also what prints) */}
+                        <div className={view === 'week' ? '' : 'hidden print:block'}>
+                            <WeekGrid entries={visible} dayList={dayList} colors={colors} todayN={todayN} range={range} onSelect={openDialog} />
+                            <p className="mt-2 text-xs text-[#607184] print:hidden">Tip: select a class in the grid to edit it.</p>
+                        </div>
+
+                        {/* Day view */}
+                        <div className={view === 'day' ? 'space-y-3 print:hidden' : 'hidden'}>
+                            <div role="group" aria-label="Choose a day" className="flex flex-wrap gap-2">
+                                {dayList.map((d) => (
+                                    <button
+                                        key={d.n}
+                                        type="button"
+                                        aria-pressed={dayN === d.n}
+                                        onClick={() => setDayN(d.n)}
+                                        className={`rounded-md border px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] ${
+                                            dayN === d.n ? 'border-[#247A73] bg-[#247A73] text-white' : 'border-[#D8E0E8] bg-white text-[#17324D] hover:bg-[#E8F3F1]'
+                                        }`}
+                                    >
+                                        {d.short}{d.n === todayN ? ' · Today' : ''}
+                                    </button>
+                                ))}
+                            </div>
+                            {day && (
+                                <DayList entries={visible} day={day} colors={colors} dayShort={dayShort} onEdit={openDialog} onDelete={setToDelete} onAdd={() => openDialog()} />
+                            )}
                         </div>
                     </div>
 
-                    <p className="flex items-center gap-2 text-sm text-[#607184]">
-                        <CalendarDays className="size-4" aria-hidden />
-                        {stats.sessions} classes per week · {stats.hours} teaching hours
-                    </p>
-                </div>
+                    {/* Add / edit */}
+                    <ClassDialog
+                        key={dialog.key}
+                        open={dialog.open}
+                        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
+                        initial={dialog.entry}
+                        academicYear={academicYear}
+                        dayList={dayList}
+                        sections={sections}
+                        subjects={subjects}
+                    />
 
-                {/* Subject legend */}
-                <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-[#607184]">
-                    {subjects.map((s) => (
-                        <li key={s.id} className="flex items-center gap-1.5">
-                            <span className="size-3 rounded-sm" style={{ backgroundColor: s.bg, border: `2px solid ${s.border}` }} aria-hidden />
-                            {s.name}
-                        </li>
-                    ))}
-                </ul>
-
-                {/* Week view (also what prints) */}
-                <div className={view === 'week' ? '' : 'hidden print:block'}>
-                    <WeekGrid entries={visible} todayN={todayN} onSelect={(e) => openDialog(e)} />
-                    <p className="mt-2 text-xs text-[#607184] print:hidden">Tip: select a class in the grid to edit it.</p>
-                </div>
-
-                {/* Day view */}
-                <div className={view === 'day' ? 'space-y-3 print:hidden' : 'hidden'}>
-                    <div role="group" aria-label="Choose a day" className="flex flex-wrap gap-2">
-                        {DAYS.map((d) => (
-                            <button
-                                key={d.n}
-                                type="button"
-                                aria-pressed={dayN === d.n}
-                                onClick={() => setDayN(d.n)}
-                                className={`rounded-md border px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] ${
-                                    dayN === d.n ? 'border-[#247A73] bg-[#247A73] text-white' : 'border-[#D8E0E8] bg-white text-[#17324D] hover:bg-[#E8F3F1]'
-                                }`}
-                            >
-                                {d.short}{d.n === todayN ? ' · Today' : ''}
-                            </button>
-                        ))}
-                    </div>
-                    <DayList entries={visible} day={day} onEdit={openDialog} onDelete={setToDelete} onAdd={() => openDialog()} />
-                </div>
-            </div>
-
-            {/* Add / edit */}
-            <ClassDialog
-                key={dialog.key}
-                open={dialog.open}
-                onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-                initial={dialog.entry}
-                entries={entries}
-                onSave={save}
-            />
-
-            {/* Delete confirmation */}
-            <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
-                <DialogContent className="border-[#D8E0E8] bg-white text-[#17324D] sm:max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>Remove this class?</DialogTitle>
-                        <DialogDescription className="text-[#607184]">
-                            {toDelete && `${subjectOf(toDelete.subject).name} · ${toDelete.section} (${toDelete.days.map(dayShort).join(', ')}) will be removed from every day it repeats.`}
-                        </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter className="gap-2 sm:gap-0">
-                        <Button variant="outline" className="border-[#D8E0E8]" onClick={() => setToDelete(null)}>Keep it</Button>
-                        <Button onClick={confirmDelete} className="bg-[#C65353] text-white hover:bg-[#b04545]">Remove</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+                    {/* Delete confirmation */}
+                    <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
+                        <DialogContent className="border-[#D8E0E8] bg-white text-[#17324D] sm:max-w-md">
+                            <DialogHeader>
+                                <DialogTitle>Remove this class?</DialogTitle>
+                                <DialogDescription className="text-[#607184]">
+                                    {toDelete && `${toDelete.subject.name} · ${sectionLabel(toDelete.section)} (${toDelete.days.map(dayShort).join(', ')}) will be removed from every day it repeats.`}
+                                </DialogDescription>
+                            </DialogHeader>
+                            <DialogFooter className="gap-2 sm:gap-0">
+                                <Button variant="outline" className="border-[#D8E0E8]" onClick={() => setToDelete(null)}>Keep it</Button>
+                                <Button onClick={confirmDelete} disabled={deleting} className="bg-[#C65353] text-white hover:bg-[#b04545]">
+                                    {deleting ? 'Removing…' : 'Remove'}
+                                </Button>
+                            </DialogFooter>
+                        </DialogContent>
+                    </Dialog>
+                </>
+            )}
         </AppLayout>
     );
 }

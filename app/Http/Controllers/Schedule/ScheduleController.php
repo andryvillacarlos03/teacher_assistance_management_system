@@ -1,0 +1,69 @@
+<?php
+
+namespace App\Http\Controllers\Schedule;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Schedule\ScheduleRequest;
+use App\Models\AcademicYear;
+use App\Models\Schedule;
+use App\Models\Section;
+use App\Models\Subject;
+use App\Services\ScheduleService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class ScheduleController extends Controller {
+
+    public function __construct(private ScheduleService $schedules) {}
+
+    public function index(Request $request): Response {
+
+        $year = $this->resolveAcademicYear($request);
+
+        return Inertia::render('Schedule', [
+            'academicYear'  => $year,
+            'academicYears' => AcademicYear::orderByDesc('start_date')->get(['id', 'name', 'is_active']),
+            'days'          => Schedule::DAYS,
+            'schedules'     => $year ? $this->schedules->weekly($year->id) : (object) [],
+            'sections'      => $year
+                ? Section::with('gradeLevel:id,name')
+                    ->where('academic_year_id', $year->id)
+                    ->orderBy('name')
+                    ->get()
+                : [],
+            'subjects'      => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name', 'code']),
+        ]);
+    }
+
+    public function store(ScheduleRequest $request): RedirectResponse {
+
+        $this->schedules->create($request->validated());
+
+        return back();
+    }
+
+    public function update(ScheduleRequest $request, Schedule $schedule): RedirectResponse {
+
+        $this->schedules->update($schedule, $request->validated());
+
+        return back();
+    }
+
+    public function destroy(Schedule $schedule): RedirectResponse {
+
+        $this->schedules->delete($schedule);
+
+        return back();
+    }
+
+    private function resolveAcademicYear(Request $request): ?AcademicYear {
+
+        if ($request->filled('academic_year_id')) {
+            return AcademicYear::find($request->integer('academic_year_id'));
+        }
+
+        return AcademicYear::where('is_active', true)->first();
+    }
+}
