@@ -5,6 +5,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use App\Models\User;
+use App\Http\Controllers\LessonPlan\LessonPlanController;
+use App\Http\Controllers\Material\MaterialController;
 
 Route::get('/', function () {
 
@@ -35,6 +37,20 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/attendance', fn() => Inertia::render('Attendance'))->name('attendance');
 
     Route::get('/grades', fn() => Inertia::render('Grades'))->name('grades');
+
+    Route::resource('materials', MaterialController::class)
+    ->only(['index', 'store', 'update', 'destroy'])
+    ->parameters(['materials' => 'teachingResource']);
+
+    Route::get('/materials/{teachingResource}/open', [MaterialController::class, 'open'])->name('materials.open');
+    Route::get('/materials/{teachingResource}/download', [MaterialController::class, 'download'])->name('materials.download');
+
+    /* ---------- Lesson plans ---------- */
+    Route::resource('lesson-plans', LessonPlanController::class)
+        ->parameters(['lesson-plans' => 'lessonPlan']);
+
+    Route::post('/lesson-plans/{lessonPlan}/duplicate', [LessonPlanController::class, 'duplicate'])->name('lesson-plans.duplicate');
+    Route::patch('/lesson-plans/{lessonPlan}/status', [LessonPlanController::class, 'updateStatus'])->name('lesson-plans.status');
 
 });
 
