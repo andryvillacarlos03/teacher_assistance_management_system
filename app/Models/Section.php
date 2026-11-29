@@ -33,14 +33,13 @@ class Section extends Model {
         return $this->belongsTo(AcademicYear::class);
     }
 
-    /*
+  
+    public function enrollments(): HasMany {
 
-    public function enrollments(): HasMany          // (later)
-    {
         return $this->hasMany(Enrollment::class);
     }
     
-    */
+
 
       /*
     public function students(): BelongsToMany       // (later: needs the Student model)
@@ -114,5 +113,16 @@ class Section extends Model {
 
     protected function fullName(): Attribute {
         return Attribute::get(fn () => collect([$this->gradeLevel?->name, $this->name])->filter()->implode(' – '));
+    }
+
+    public function deletionBlockers(): array {
+
+        $blockers = [];
+
+        if ($n = $this->enrollments()->count()) {
+            $blockers[] = "It has {$n} enrolled student" . ($n === 1 ? '' : 's') . '.';
+        }
+
+        return $blockers;
     }
 }

@@ -8,6 +8,8 @@ use App\Models\AcademicYear;
 use App\Models\Section;
 use App\Services\SectionService;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class SectionController extends Controller {
 
@@ -32,5 +34,19 @@ class SectionController extends Controller {
         $this->service->delete($section);
 
         return back()->with('success', 'Section removed.');
+    }
+
+    public function copy(Request $request, AcademicYear $academicYear): RedirectResponse {
+
+        $data = $request->validate([
+            'from_year_id' => ['required', 'integer', Rule::notIn([$academicYear->id]),
+                            Rule::exists('academic_years', 'id')->whereNull('deleted_at')],
+        ]);
+
+        $count = $this->service->copyFromYear(AcademicYear::findOrFail($data['from_year_id']), $academicYear);
+
+        return back()->with('success', $count
+            ? "Copied {$count} section" . ($count === 1 ? '' : 's') . '.'
+            : 'Nothing to copy. Every section already exists.');
     }
 }

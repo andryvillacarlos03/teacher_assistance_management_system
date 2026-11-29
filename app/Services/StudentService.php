@@ -85,6 +85,65 @@ class StudentService {
             ->exists();
     }
 
+    /** Up to 8 students matching the term, across all school years, with where each was last enrolled. */
+    public function search(string $term): Collection {
+
+        $students = Student::query()->search($term)->ordered()->limit(8)->get();
+
+        $latest = Enrollment::query()
+            ->whereIn('student_id', $students->pluck('id'))
+            ->with(['academicYear', 'section.gradeLevel'])
+            ->get()
+            ->groupBy('student_id')
+            ->map(fn ($list) => $list->sortByDesc(fn (Enrollment $e) => $e->academicYear->start_date)->first());
+
+        return $students->map(fn (Student $s) => [
+            'id'            => $s->id,
+            'studentNumber' => $s->student_number,
+            'firstName'     => $s->first_name,
+            'middleName'    => $s->middle_name,
+            'lastName'      => $s->last_name,
+            'suffix'        => $s->suffix,
+            'last'          => ($e = $latest->get($s->id)) ? [
+                'yearName' => $e->academicYear->name,
+                'section'  => $e->section->full_name,
+            ] : null,
+        ]);
+    }
+
+
+    public function merge(Student $keep, Student $duplicate): int {
+
+        abort_if($keep->is($duplicate), 422, 'Choose a different student to keep.');
+
+        return DB::transaction(function () use ($keep, $duplicate) {
+            $keptYears = Enrollment::query()->where('student_id', $keep->id)->pluck('academic_year_id')->all();
+            $moved     = 0;
+
+            foreach (Enrollment::query()->where('student_id', $duplicate->id)->get() as $enrollment) {
+                if (in_array($enrollment->academic_year_id, $keptYears, true)) {
+                    continue;   // the original's own enrollment for that year wins
+                }
+                $enrollment->update(['student_id' => $keep->id]);
+                $moved++;
+            }
+
+            // When Attendance, Grades and so on exist, move their rows to $keep here too.
+
+            Enrollment::query()->where('student_id', $duplicate->id)->delete();
+
+            if (blank($keep->student_number) && filled($duplicate->student_number)) {
+                $number = $duplicate->student_number;
+                $duplicate->forceFill(['student_number' => null])->save();
+                $keep->update(['student_number' => $number]);
+            }
+
+            $duplicate->forceDelete();
+
+            return $moved;
+        });
+    }
+
     private function enroll(Student $student, array $data): void {
 
         Enrollment::updateOrCreate(

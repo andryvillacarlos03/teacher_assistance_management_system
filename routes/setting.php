@@ -35,14 +35,15 @@ Route::middleware('auth')->group(function () {
             Route::delete('{gradingPeriod}', [GradingPeriodController::class, 'destroy'])->name('destroy');
         });
 
-    Route::prefix('settings/academic-years/{academicYear:id}/sections')
-        ->name('sections.')
-        ->scopeBindings()
-        ->group(function () {
-            Route::post('/', [SectionController::class, 'store'])->name('store');
-            Route::put('{section}', [SectionController::class, 'update'])->name('update');
-            Route::delete('{section}', [SectionController::class, 'destroy'])->name('destroy');
-        });
+  Route::prefix('settings/academic-years/{academicYear:id}/sections')
+    ->name('sections.')
+    ->scopeBindings()
+    ->group(function () {
+        Route::post('/', [SectionController::class, 'store'])->name('store');
+        Route::post('copy', [SectionController::class, 'copy'])->name('copy');   // <- add
+        Route::put('{section:id}', [SectionController::class, 'update'])->name('update');
+        Route::delete('{section:id}', [SectionController::class, 'destroy'])->name('destroy');
+    });
 
     Route::prefix('settings/subjects')->name('subjects.')->group(function () {
         Route::post('/', [SubjectController::class, 'store'])->name('store');

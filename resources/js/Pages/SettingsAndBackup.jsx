@@ -33,7 +33,7 @@ const R = {
 };
 
 /* Server field name -> form field id used in the dialogs */
-const FIELD_MAP = { start_date: 'start', end_date: 'end', grade_level_id: 'level' };
+const FIELD_MAP = { start_date: 'start', end_date: 'end', grade_level_id: 'level', from_year_id: 'from' };
 
 /* ---------- helpers ---------- */
 
@@ -412,6 +412,8 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
                 const data = { name: v.name, start_date: v.start, end_date: v.end };
                 return e ? router.put(R.year(e), data, o) : router.post(R.year(), data, o);
             },
+
+
         },
         period: {
             title: (e) => (e ? 'Edit grading period' : 'Add grading period'),
@@ -470,6 +472,16 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
                 const data = { grade_level_id: v.level, name: v.name, code: v.code || null };
                 return e ? router.put(R.subject(e), data, o) : router.post(R.subject(), data, o);
             },
+        },
+
+        copy: {                                      // <- add after subject
+            title: () => 'Copy sections',
+            description: () => `Into S.Y. ${year?.name}. Students are not copied.`,
+            fields: [{
+                id: 'from', label: 'Copy sections from', type: 'select',
+                options: years.filter((y) => y.id !== yearId).map((y) => ({ value: y.id, label: `S.Y. ${y.name}` })),
+            }],
+            save: (v, e, o) => router.post(`${R.sections(year)}/copy`, { from_year_id: v.from }, o),
         },
     };
 
@@ -563,7 +575,7 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
                         </ul>
                     )}
                 </Card>
-                <Card title="Sections" description={year ? `S.Y. ${year.name}` : undefined} actions={addBtn('section', 'Add', needsYear)}>
+                <Card title="Sections" description={year ? `S.Y. ${year.name}` : undefined}  actions={<>{addBtn('copy', 'Copy from…', needsYear || years.length < 2)}{addBtn('section', 'Add', needsYear)}</>}>
                     {yearSections.length === 0 ? <p className="py-4 text-center text-sm text-[#607184]">No sections for this year.</p> : (
                         <ul className="divide-y divide-[#D8E0E8]">
                             {yearSections.map((s) => <RowItem key={s.id} title={`${levelName(s.level)} – ${s.name}`} onEdit={() => open('section', s)} onDelete={() => requestDelete('section', s)} />)}

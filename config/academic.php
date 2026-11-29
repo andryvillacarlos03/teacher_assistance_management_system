@@ -12,10 +12,10 @@ return [
     'grading_periods' => [
         // sequence => name. The only periods that can be created.
         'quarters' => [
-            1 => '1st Quarter',
-            2 => '2nd Quarter',
-            3 => '3rd Quarter',
-            4 => '4th Quarter',
+            1 => 'Term 1',
+            2 => 'Term 2',
+            3 => 'Term 3',
+        
         ],
         'min_days'            => 35,    // shortest quarter
         'max_days'            => 120,   // longest quarter

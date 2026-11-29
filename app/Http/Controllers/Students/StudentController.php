@@ -13,6 +13,8 @@ use Inertia\Response;
 use App\Models\AcademicYear;
 use App\Models\Section;
 use App\Models\Enrollment;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Validation\Rule;
 
 class StudentController extends Controller {
 
@@ -97,5 +99,26 @@ class StudentController extends Controller {
         $this->service->restore($student);
 
         return back()->with('success', "{$student->display_name} restored.");
+    }
+
+    public function search(Request $request): JsonResponse {
+
+        $term = trim($request->string('q')->toString());
+
+        return response()->json(mb_strlen($term) < 2 ? [] : $this->service->search($term)->values());
+    }
+
+    public function merge(Request $request, Student $student): RedirectResponse {
+
+        $data = $request->validate([
+            'keep_id' => ['required', 'integer', Rule::notIn([$student->id]),
+                        Rule::exists('students', 'id')->whereNull('deleted_at')],
+        ]);
+
+        $keep  = Student::findOrFail($data['keep_id']);
+        $moved = $this->service->merge($keep, $student);
+
+        return back()->with('success', "Merged into {$keep->display_name}."
+            . ($moved ? " {$moved} enrollment" . ($moved === 1 ? '' : 's') . ' moved.' : ''));
     }
 }
