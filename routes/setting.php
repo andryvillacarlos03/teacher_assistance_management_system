@@ -5,13 +5,28 @@ use App\Http\Controllers\Settings\AcademicYearSetup\GradeLevelController;
 use App\Http\Controllers\Settings\AcademicYearSetup\GradingPeriodController;
 use App\Http\Controllers\Settings\AcademicYearSetup\SectionController;
 use App\Http\Controllers\Settings\AcademicYearSetup\SubjectController;
-use App\Http\Controllers\Settings\Main\SettingsController;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Settings\Backup\BackupController;
+use App\Http\Controllers\Settings\Main\SettingsController;
+use App\Http\Controllers\Settings\ProfileAndPreferences\ProfileController;
+use App\Http\Controllers\Settings\ProfileAndPreferences\PreferencesController;
+use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth')->group(function () {
 
     Route::get('settings', [SettingsController::class, 'index'])->name('settings.index');
+
+    // Profile & Preferences
+    Route::prefix('settings/profile')->name('profile.')->group(function () {
+        Route::patch('/', [ProfileController::class, 'update'])->name('update');     // name, email, optional new password
+        Route::delete('/', [ProfileController::class, 'destroy'])->name('destroy');
+    });
+
+    Route::prefix('settings/preferences')->name('preferences.')->group(function () {
+        Route::patch('/', [PreferencesController::class, 'update'])->name('update');
+    });
+
+    // Keeps Breeze's default links (route('profile.edit')) working.
+    Route::get('profile', fn () => redirect()->route('settings.index'))->name('profile.edit');
 
     Route::prefix('settings/academic-years')->name('academic-years.')->group(function () {
         Route::post('/', [AcademicYearController::class, 'store'])->name('store');
@@ -35,15 +50,15 @@ Route::middleware('auth')->group(function () {
             Route::delete('{gradingPeriod}', [GradingPeriodController::class, 'destroy'])->name('destroy');
         });
 
-  Route::prefix('settings/academic-years/{academicYear:id}/sections')
-    ->name('sections.')
-    ->scopeBindings()
-    ->group(function () {
-        Route::post('/', [SectionController::class, 'store'])->name('store');
-        Route::post('copy', [SectionController::class, 'copy'])->name('copy');   // <- add
-        Route::put('{section:id}', [SectionController::class, 'update'])->name('update');
-        Route::delete('{section:id}', [SectionController::class, 'destroy'])->name('destroy');
-    });
+    Route::prefix('settings/academic-years/{academicYear:id}/sections')
+        ->name('sections.')
+        ->scopeBindings()
+        ->group(function () {
+            Route::post('/', [SectionController::class, 'store'])->name('store');
+            Route::post('copy', [SectionController::class, 'copy'])->name('copy');
+            Route::put('{section:id}', [SectionController::class, 'update'])->name('update');
+            Route::delete('{section:id}', [SectionController::class, 'destroy'])->name('destroy');
+        });
 
     Route::prefix('settings/subjects')->name('subjects.')->group(function () {
         Route::post('/', [SubjectController::class, 'store'])->name('store');
@@ -60,5 +75,5 @@ Route::middleware('auth')->group(function () {
         Route::post('{backup}/restore', [BackupController::class, 'restore'])->name('restore');
         Route::delete('{backup}', [BackupController::class, 'destroy'])->name('destroy');
     });
-    
+
 });

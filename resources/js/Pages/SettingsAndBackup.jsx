@@ -1,4 +1,4 @@
-import { Head, Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     AlertTriangle, ArrowRight, Check, Database, Download, FolderOpen, HardDrive, Loader2,
     Lock, Pencil, Plus, RotateCcw, ShieldCheck, Trash2, Upload,
@@ -12,8 +12,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-// Sample data is now used ONLY by the Profile & preferences tab.
-import { initialPreferences, initialProfile } from '@/data/settingsSample';
 import AppLayout from '@/layouts/AppLayout';
 
 /* Theme: Navy #17324D | Teal #247A73 | Mint #E8F3F1 | Border #D8E0E8 | Gray #607184
@@ -22,6 +20,8 @@ import AppLayout from '@/layouts/AppLayout';
 /* ---------- server routes (change them here if your route keys differ) ---------- */
 
 const R = {
+    profile:     '/settings/profile',
+    preferences: '/settings/preferences',
     year:     (y)    => (y ? `/settings/academic-years/${y.id}` : '/settings/academic-years'),
     activate: (y)    => `/settings/academic-years/${y.id}/activate`,
     periods:  (y, p) => `/settings/academic-years/${y.id}/grading-periods${p ? `/${p.id}` : ''}`,
@@ -191,144 +191,169 @@ function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel = 
 }
 
 /* =====================================================================
-   TAB 1: PROFILE & PREFERENCES  (sample data)
+   TAB 1: PROFILE & PREFERENCES  (real data from SettingsController)
    ===================================================================== */
 
-function GeneralTab() {
-    const [profile, setProfile] = useState(initialProfile);
-    const [profileErrors, setProfileErrors] = useState({});
-    const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
-    const [pwErrors, setPwErrors] = useState({});
-    const [prefs, setPrefs] = useState(initialPreferences);
+function GeneralTab({ profile, preferences }) {
+    /* ---------- profile + optional new password (one request) ---------- */
+    const profileForm = useForm({
+        name: profile.name,
+        email: profile.email,
+        current_password: '',
+        password: '',
+        password_confirmation: '',
+    });
+    const [profileClientErrors, setProfileClientErrors] = useState({});
+    const pErr = (k) => profileClientErrors[k] ?? profileForm.errors[k];
+    const setP = (k, v) => profileForm.setData(k, v);
 
     const saveProfile = (e) => {
         e.preventDefault();
+        const d = profileForm.data;
         const errs = {};
-        if (!profile.name.trim()) errs.name = 'Enter your name.';
-        if (!isEmail(profile.email)) errs.email = 'Enter a valid email address.';
-        setProfileErrors(errs);
-        if (!Object.keys(errs).length) toast.success('Profile saved.');
-    };
-
-    const changePassword = (e) => {
-        e.preventDefault();
-        const errs = {};
-        if (!pw.current) errs.current = 'Enter your current password.';
-        if (pw.next.length < 8) errs.next = 'Use at least 8 characters.';
-        if (pw.confirm !== pw.next) errs.confirm = 'The passwords do not match.';
-        setPwErrors(errs);
+        if (!d.name.trim()) errs.name = 'Enter your name.';
+        if (!isEmail(d.email)) errs.email = 'Enter a valid email address.';
+        if (d.password) {
+            if (!d.current_password) errs.current_password = 'Enter your current password to set a new one.';
+            if (d.password.length < 8) errs.password = 'Use at least 8 characters.';
+            if (d.password_confirmation !== d.password) errs.password_confirmation = 'The passwords do not match.';
+        }
+        setProfileClientErrors(errs);
         if (Object.keys(errs).length) return;
-        setPw({ current: '', next: '', confirm: '' });
-        toast.success('Password changed.');
+
+        profileForm.clearErrors();
+        // The success toast comes from the server flash message.
+        profileForm.patch(R.profile, {
+            preserveScroll: true,
+            onSuccess: () => profileForm.reset('current_password', 'password', 'password_confirmation'),
+        });
     };
 
-    const setPref = (k, v) => setPrefs((p) => ({ ...p, [k]: v }));
+    /* ---------- preferences ---------- */
+    const prefForm = useForm({
+        schoolName: preferences.schoolName ?? '',
+        teacherTitle: preferences.teacherTitle,
+        landing: preferences.landing,
+        timeFormat: preferences.timeFormat,
+        timetableStart: String(preferences.timetableStart),
+        timetableEnd: String(preferences.timetableEnd),
+        autoLock: String(preferences.autoLock),
+    });
+    const setPref = (k, v) => prefForm.setData(k, v);
+
     const savePrefs = (e) => {
         e.preventDefault();
-        if (Number(prefs.timetableEnd) <= Number(prefs.timetableStart)) { toast.error('The timetable must end after it starts.'); return; }
-        toast.success('Preferences saved.');
+        const d = prefForm.data;
+        if (Number(d.timetableEnd) <= Number(d.timetableStart)) { toast.error('The timetable must end after it starts.'); return; }
+
+        prefForm.clearErrors();
+        // transform() returns nothing in Inertia's React useForm, so it can't be chained.
+        prefForm.transform((data) => ({
+            ...data,
+            timetableStart: Number(data.timetableStart),
+            timetableEnd: Number(data.timetableEnd),
+        }));
+        prefForm.patch(R.preferences, { preserveScroll: true });
     };
 
     const hours = Array.from({ length: 17 }, (_, i) => i + 5); // 5..21
-    const hourLabel = (h) => (prefs.timeFormat === '24h' ? `${String(h).padStart(2, '0')}:00` : `${h % 12 || 12}:00 ${h >= 12 ? 'PM' : 'AM'}`);
+    const hourLabel = (h) => (prefForm.data.timeFormat === '24h' ? `${String(h).padStart(2, '0')}:00` : `${h % 12 || 12}:00 ${h >= 12 ? 'PM' : 'AM'}`);
 
     return (
-        <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="Profile" description="The account you use to sign in on this computer.">
+        <div className="grid gap-4">
+            <Card title="Profile" description="The account you use to sign in on this computer. Leave the password fields empty to keep your current password.">
                 <form onSubmit={saveProfile} noValidate className="space-y-4">
-                    <Field id="p-name" label="Name" error={profileErrors.name}>
-                        <Input id="p-name" value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} className="border-[#D8E0E8]" />
-                    </Field>
-                    <Field id="p-email" label="Email (used to sign in)" error={profileErrors.email}>
-                        <Input id="p-email" type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} className="border-[#D8E0E8]" />
-                    </Field>
-                    <Button type="submit" className="bg-[#247A73] text-white hover:bg-[#1d6560]">Save profile</Button>
-                </form>
-            </Card>
-
-            <Card title="Change password" description="Use a password you do not use anywhere else.">
-                <form onSubmit={changePassword} noValidate className="space-y-4">
-                    <Field id="pw-current" label="Current password" error={pwErrors.current}>
-                        <Input id="pw-current" type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} className="border-[#D8E0E8]" />
-                    </Field>
-                    <div className="grid gap-4 sm:grid-cols-2">
-                        <Field id="pw-new" label="New password" hint="At least 8 characters." error={pwErrors.next}>
-                            <Input id="pw-new" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} className="border-[#D8E0E8]" />
-                        </Field>
-                        <Field id="pw-confirm" label="Confirm new password" error={pwErrors.confirm}>
-                            <Input id="pw-confirm" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} className="border-[#D8E0E8]" />
-                        </Field>
-                    </div>
-                    <Button type="submit" variant="outline" className="border-[#D8E0E8]">Change password</Button>
-                </form>
-            </Card>
-
-            <div className="lg:col-span-2">
-                <Card title="Preferences" description="How the app looks and behaves for you.">
-                    <form onSubmit={savePrefs} noValidate className="space-y-4">
-                        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                            <Field id="pr-school" label="School name" hint="Shown on printed lists and reports.">
-                                <Input id="pr-school" value={prefs.schoolName} onChange={(e) => setPref('schoolName', e.target.value)} className="border-[#D8E0E8]" />
+                    <div className="grid gap-6 lg:grid-cols-2">
+                        <div className="space-y-4">
+                            <Field id="p-name" label="Name" error={pErr('name')}>
+                                <Input id="p-name" value={profileForm.data.name} onChange={(e) => setP('name', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('name')} />
                             </Field>
-                            <Field id="pr-title" label="Position on printouts">
-                                <Input id="pr-title" value={prefs.teacherTitle} onChange={(e) => setPref('teacherTitle', e.target.value)} className="border-[#D8E0E8]" />
-                            </Field>
-                            <Field id="pr-landing" label="Open this page after sign-in">
-                                <select id="pr-landing" className={selectCls} value={prefs.landing} onChange={(e) => setPref('landing', e.target.value)}>
-                                    <option value="dashboard">Dashboard</option>
-                                    <option value="schedule">Schedule</option>
-                                    <option value="attendance">Attendance</option>
-                                </select>
-                            </Field>
-                            <Field id="pr-time" label="Time format">
-                                <select id="pr-time" className={selectCls} value={prefs.timeFormat} onChange={(e) => setPref('timeFormat', e.target.value)}>
-                                    <option value="12h">12-hour (7:30 AM)</option>
-                                    <option value="24h">24-hour (07:30)</option>
-                                </select>
-                            </Field>
-                            <Field id="pr-start" label="Timetable starts at">
-                                <select id="pr-start" className={selectCls} value={prefs.timetableStart} onChange={(e) => setPref('timetableStart', e.target.value)}>
-                                    {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
-                                </select>
-                            </Field>
-                            <Field id="pr-end" label="Timetable ends at">
-                                <select id="pr-end" className={selectCls} value={prefs.timetableEnd} onChange={(e) => setPref('timetableEnd', e.target.value)}>
-                                    {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
-                                </select>
+                            <Field id="p-email" label="Email (used to sign in)" error={pErr('email')}>
+                                <Input id="p-email" type="email" value={profileForm.data.email} onChange={(e) => setP('email', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('email')} />
                             </Field>
                         </div>
 
-                        <div className="rounded-md bg-[#F8FAFC] p-3">
-                            <div className="grid gap-4 sm:grid-cols-[1fr_220px] sm:items-end">
-                                <div>
-                                    <p className="flex items-center gap-2 text-sm font-medium"><Lock className="size-4 text-[#247A73]" aria-hidden />Lock the app when idle</p>
-                                    <p className="mt-0.5 text-xs text-[#607184]">This app holds student records, attendance and grades. Locking after a few idle minutes keeps them private if you step away.</p>
-                                </div>
-                                <div>
-                                    <label htmlFor="pr-lock" className="sr-only">Lock after</label>
-                                    <select id="pr-lock" className={selectCls} value={prefs.autoLock} onChange={(e) => setPref('autoLock', e.target.value)}>
-                                        <option value="5">After 5 minutes</option>
-                                        <option value="15">After 15 minutes</option>
-                                        <option value="30">After 30 minutes</option>
-                                        <option value="never">Never</option>
-                                    </select>
-                                </div>
+                        <div className="space-y-4 lg:border-l lg:border-[#D8E0E8] lg:pl-6">
+                            <p className="flex items-center gap-2 text-sm font-medium text-[#17324D]"><Lock className="size-4 text-[#247A73]" aria-hidden />Change password <span className="font-normal text-[#607184]">(optional)</span></p>
+                            <Field id="pw-current" label="Current password" error={pErr('current_password')}>
+                                <Input id="pw-current" type="password" autoComplete="current-password" value={profileForm.data.current_password} onChange={(e) => setP('current_password', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('current_password')} />
+                            </Field>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field id="pw-new" label="New password" hint="At least 8 characters." error={pErr('password')}>
+                                    <Input id="pw-new" type="password" autoComplete="new-password" value={profileForm.data.password} onChange={(e) => setP('password', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('password')} />
+                                </Field>
+                                <Field id="pw-confirm" label="Confirm new password" error={pErr('password_confirmation')}>
+                                    <Input id="pw-confirm" type="password" autoComplete="new-password" value={profileForm.data.password_confirmation} onChange={(e) => setP('password_confirmation', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('password_confirmation')} />
+                                </Field>
                             </div>
                         </div>
-
-                        <Button type="submit" className="bg-[#247A73] text-white hover:bg-[#1d6560]">Save preferences</Button>
-                    </form>
-                </Card>
-            </div>
-
-            <div className="lg:col-span-2">
-                <Card title="Grading setup" description="Grading weights, passing grade, absent-score rule and conversion table.">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="max-w-prose text-sm text-[#607184]">Grading setup lives next to your scores so you can see its effect right away. Open Grades and choose the “Grading setup” tab.</p>
-                        <Button asChild variant="outline" className="border-[#D8E0E8]"><Link href="/grades">Open Grades<ArrowRight className="ml-2 size-4" aria-hidden /></Link></Button>
                     </div>
-                </Card>
-            </div>
+
+                    <Button type="submit" disabled={profileForm.processing} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
+                        {profileForm.processing && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}Save profile
+                    </Button>
+                </form>
+            </Card>
+
+            <Card title="Preferences" description="How the app looks and behaves for you.">
+                <form onSubmit={savePrefs} noValidate className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                        <Field id="pr-school" label="School name" hint="Shown on printed lists and reports." error={prefForm.errors.schoolName}>
+                            <Input id="pr-school" value={prefForm.data.schoolName} onChange={(e) => setPref('schoolName', e.target.value)} className="border-[#D8E0E8]" />
+                        </Field>
+                        <Field id="pr-title" label="Position on printouts" error={prefForm.errors.teacherTitle}>
+                            <Input id="pr-title" value={prefForm.data.teacherTitle} onChange={(e) => setPref('teacherTitle', e.target.value)} className="border-[#D8E0E8]" />
+                        </Field>
+                        <Field id="pr-landing" label="Open this page after sign-in" error={prefForm.errors.landing}>
+                            <select id="pr-landing" className={selectCls} value={prefForm.data.landing} onChange={(e) => setPref('landing', e.target.value)}>
+                                <option value="dashboard">Dashboard</option>
+                                <option value="schedule">Schedule</option>
+                                <option value="attendance">Attendance</option>
+                            </select>
+                        </Field>
+                        <Field id="pr-time" label="Time format" error={prefForm.errors.timeFormat}>
+                            <select id="pr-time" className={selectCls} value={prefForm.data.timeFormat} onChange={(e) => setPref('timeFormat', e.target.value)}>
+                                <option value="12h">12-hour (7:30 AM)</option>
+                                <option value="24h">24-hour (07:30)</option>
+                            </select>
+                        </Field>
+                        <Field id="pr-start" label="Timetable starts at" error={prefForm.errors.timetableStart}>
+                            <select id="pr-start" className={selectCls} value={prefForm.data.timetableStart} onChange={(e) => setPref('timetableStart', e.target.value)}>
+                                {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                            </select>
+                        </Field>
+                        <Field id="pr-end" label="Timetable ends at" error={prefForm.errors.timetableEnd}>
+                            <select id="pr-end" className={selectCls} value={prefForm.data.timetableEnd} onChange={(e) => setPref('timetableEnd', e.target.value)}>
+                                {hours.map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+                            </select>
+                        </Field>
+                    </div>
+
+                    <div className="rounded-md bg-[#F8FAFC] p-3">
+                        <div className="grid gap-4 sm:grid-cols-[1fr_220px] sm:items-end">
+                            <div>
+                                <p className="flex items-center gap-2 text-sm font-medium"><Lock className="size-4 text-[#247A73]" aria-hidden />Lock the app when idle</p>
+                                <p className="mt-0.5 text-xs text-[#607184]">This app holds student records, attendance and grades. Locking after a few idle minutes keeps them private if you step away.</p>
+                            </div>
+                            <div>
+                                <label htmlFor="pr-lock" className="sr-only">Lock after</label>
+                                <select id="pr-lock" className={selectCls} value={prefForm.data.autoLock} onChange={(e) => setPref('autoLock', e.target.value)}>
+                                    <option value="5">After 5 minutes</option>
+                                    <option value="15">After 15 minutes</option>
+                                    <option value="30">After 30 minutes</option>
+                                    <option value="60">After 60 minutes</option>
+                                    <option value="0">Never</option>
+                                </select>
+                                {prefForm.errors.autoLock && <p className="mt-1 text-sm text-[#C65353]" role="alert">{prefForm.errors.autoLock}</p>}
+                            </div>
+                        </div>
+                    </div>
+
+                    <Button type="submit" disabled={prefForm.processing} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
+                        {prefForm.processing && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}Save preferences
+                    </Button>
+                </form>
+            </Card>
         </div>
     );
 }
@@ -474,7 +499,7 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
             },
         },
 
-        copy: {                                      // <- add after subject
+        copy: {
             title: () => 'Copy sections',
             description: () => `Into S.Y. ${year?.name}. Students are not copied.`,
             fields: [{
@@ -1000,6 +1025,11 @@ function BackupTab({ backups, storageUsage, settings }) {
    ===================================================================== */
 
 export default function Settings({
+    profile = { name: '', email: '' },
+    preferences = {
+        schoolName: '', teacherTitle: 'Teacher I', landing: 'dashboard',
+        timeFormat: '12h', timetableStart: 7, timetableEnd: 17, autoLock: '15',
+    },
     academicYears = [],
     gradingPeriods = {},
     gradeLevels = [],
@@ -1038,7 +1068,7 @@ export default function Settings({
                     ))}
                 </div>
 
-                {tab === 'general' && <GeneralTab />}
+                {tab === 'general' && <GeneralTab profile={profile} preferences={preferences} />}
                 {tab === 'academic' && (
                     <AcademicTab
                         years={academicYears} periods={gradingPeriods} levels={gradeLevels}

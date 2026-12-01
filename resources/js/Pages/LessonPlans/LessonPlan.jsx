@@ -152,15 +152,29 @@ export default function LessonPlans({ academicYear, academicYears, plans, filter
     const status = filters.status ?? 'all';
 
     return (
-        <AppLayout
-            title="Lesson Plans"
-            description="Create, reuse and print your daily lesson plans."
-            actions={
-                <Button asChild disabled={!academicYear} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
-                    <Link href="/lesson-plans/create"><FilePlus2 className="mr-2 size-4" aria-hidden />New lesson plan</Link>
-                </Button>
-            }
-        >
+      <AppLayout
+  title="Lesson Plans"
+  description="Create, reuse and print your daily lesson plans."
+  actions={
+    academicYear ? (
+      <Button
+        nativeButton={false}
+        render={<Link href="/lesson-plans/create" />}
+        className="w-full bg-[#247A73] text-white hover:bg-[#1d6560] sm:w-auto"
+      >
+        <FilePlus2 aria-hidden />
+        <span className="sm:hidden">New plan</span>
+        <span className="hidden sm:inline">New lesson plan</span>
+      </Button>
+    ) : (
+      <Button disabled className="w-full sm:w-auto">
+        <FilePlus2 aria-hidden />
+        <span className="sm:hidden">New plan</span>
+        <span className="hidden sm:inline">New lesson plan</span>
+      </Button>
+    )
+  }
+>
             <Head title="Lesson Plans" />
 
             {!academicYear ? (
@@ -228,9 +242,15 @@ export default function LessonPlans({ academicYear, academicYears, plans, filter
                             </p>
                             <div className="mt-4 flex justify-center gap-2">
                                 {hasFilters && <Button variant="outline" className="border-[#D8E0E8]" onClick={clear}>Clear filters</Button>}
-                                <Button asChild className="bg-[#247A73] text-white hover:bg-[#1d6560]">
-                                    <Link href="/lesson-plans/create"><FilePlus2 className="mr-2 size-4" aria-hidden />New lesson plan</Link>
-                                </Button>
+                            <Button
+                            nativeButton={false}
+                            render={<Link href="/lesson-plans/create" />}
+                            className="w-full bg-[#247A73] text-white hover:bg-[#1d6560] sm:w-auto"
+                            >
+                            <FilePlus2 aria-hidden />
+                            <span className="sm:hidden">New plan</span>
+                            <span className="hidden sm:inline">New lesson plan</span>
+                            </Button>
                             </div>
                         </div>
                     ) : (

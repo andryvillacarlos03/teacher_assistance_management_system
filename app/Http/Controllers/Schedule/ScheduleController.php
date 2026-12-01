@@ -8,6 +8,7 @@ use App\Models\AcademicYear;
 use App\Models\Schedule;
 use App\Models\Section;
 use App\Models\Subject;
+use App\Services\PreferenceService;
 use App\Services\ScheduleService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -16,7 +17,10 @@ use Inertia\Response;
 
 class ScheduleController extends Controller {
 
-    public function __construct(private ScheduleService $schedules) {}
+    public function __construct(
+        private ScheduleService $schedules,
+        private PreferenceService $preferences,
+    ) {}
 
     public function index(Request $request): Response {
 
@@ -34,6 +38,7 @@ class ScheduleController extends Controller {
                     ->get()
                 : [],
             'subjects'      => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name', 'code']),
+            'preferences'   => $this->preferences->get($request->user()),
         ]);
     }
 

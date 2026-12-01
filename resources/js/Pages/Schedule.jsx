@@ -16,8 +16,10 @@ import AppLayout from '@/layouts/AppLayout';
 /* ---------- constants & helpers ---------- */
 
 const HOUR_PX = 64;
-const MIN_START_HOUR = 7;
-const MIN_END_HOUR = 16;
+// Used only if the preferences prop is missing. The real values come from
+// Settings > Profile & preferences ("Timetable starts at / ends at").
+const DEFAULT_START_HOUR = 7;
+const DEFAULT_END_HOUR = 17;
 
 // Subjects have no color in the database, so colors are assigned from this palette.
 const PALETTE = [
@@ -35,6 +37,7 @@ const toMin = (t) => {
     const [h, m] = t.split(':').map(Number);
     return h * 60 + m;
 };
+// Still used for the hour labels on the left side of the week grid.
 const fmt = (t) => {
     const [h, m] = t.split(':').map(Number);
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
@@ -44,6 +47,7 @@ const sectionLabel = (s) => (s?.grade_level ? `${s.grade_level.name} – ${s.nam
 /**
  * The database stores one row per day. The UI shows one "class" that repeats
  * on several days, so rows with the same subject, section, times and room are grouped.
+ * start_short / end_short come from the backend (start_time_short / end_time_short).
  */
 function groupEntries(rows) {
     const map = new Map();
@@ -55,6 +59,8 @@ function groupEntries(rows) {
         if (!map.has(key)) {
             map.set(key, {
                 key, ids: [], days: [], start, end, room,
+                start_short: r.start_time_short ?? start,
+                end_short: r.end_time_short ?? end,
                 subject_id: r.subject_id, section_id: r.section_id,
                 subject: r.subject, section: r.section,
             });
@@ -260,13 +266,13 @@ function WeekGrid({ entries, dayList, colors, todayN, range, onSelect }) {
                                             key={e.key}
                                             type="button"
                                             onClick={() => onSelect(e)}
-                                            aria-label={`${e.subject.name}, ${sectionLabel(e.section)}, ${fmt(e.start)} to ${fmt(e.end)}. Edit`}
+                                            aria-label={`${e.subject.name}, ${sectionLabel(e.section)}, ${e.start_short} to ${e.end_short}. Edit`}
                                             className="absolute inset-x-1 overflow-hidden rounded-md px-2 py-1 text-left text-xs shadow-sm hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]"
                                             style={{ top, height, backgroundColor: c.bg, color: c.fg, borderLeft: `4px solid ${c.border}` }}
                                         >
                                             <span className="block truncate text-sm font-semibold leading-tight">{e.subject.name}</span>
                                             <span className="block truncate">{sectionLabel(e.section)}{e.room ? ` · ${e.room}` : ''}</span>
-                                            {height > 70 && <span className="block truncate opacity-80">{fmt(e.start)} – {fmt(e.end)}</span>}
+                                            {height > 40 && <span className="block truncate font-medium opacity-80">{e.start_short} – {e.end_short}</span>}
                                         </button>
                                     );
                                 })}
@@ -307,8 +313,8 @@ function DayList({ entries, day, colors, dayShort, onEdit, onDelete, onAdd }) {
                         style={{ borderLeft: `4px solid ${c.border}` }}
                     >
                         <div className="w-28 shrink-0 text-sm">
-                            <p className="font-medium text-[#17324D]">{fmt(e.start)}</p>
-                            <p className="text-xs text-[#607184]">to {fmt(e.end)}</p>
+                            <p className="font-medium text-[#17324D]">{e.start_short}</p>
+                            <p className="text-xs text-[#607184]">to {e.end_short}</p>
                         </div>
                         <div className="min-w-0 flex-1">
                             <p className="truncate font-medium text-[#17324D]">{e.subject.name}</p>
@@ -333,7 +339,7 @@ function DayList({ entries, day, colors, dayShort, onEdit, onDelete, onAdd }) {
 
 /* ---------- page ---------- */
 
-export default function Schedule({ academicYear, academicYears, days, schedules, sections, subjects }) {
+export default function Schedule({ academicYear, academicYears, days, schedules, sections, subjects, preferences }) {
     const jsDay = new Date().getDay(); // 0 = Sunday
     const todayN = jsDay === 0 ? 7 : jsDay; // ISO: 1 = Monday ... 7 = Sunday
 
@@ -354,16 +360,20 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
         return Object.fromEntries(sorted.map((s, i) => [s.id, PALETTE[i % PALETTE.length]]));
     }, [subjects]);
 
-    // The grid grows if a class starts before 7 AM or ends after 4 PM.
+    // The grid follows the "Timetable starts at / ends at" preferences, and still
+    // grows if a class starts earlier or ends later so nothing is ever hidden.
+    const prefStart = Number(preferences?.timetableStart ?? DEFAULT_START_HOUR);
+    const prefEnd = Number(preferences?.timetableEnd ?? DEFAULT_END_HOUR);
+
     const range = useMemo(() => {
-        if (!entries.length) return { start: MIN_START_HOUR, end: MIN_END_HOUR };
+        if (!entries.length) return { start: prefStart, end: prefEnd };
         const first = Math.min(...entries.map((e) => toMin(e.start)));
         const last = Math.max(...entries.map((e) => toMin(e.end)));
         return {
-            start: Math.min(MIN_START_HOUR, Math.floor(first / 60)),
-            end: Math.max(MIN_END_HOUR, Math.ceil(last / 60)),
+            start: Math.min(prefStart, Math.floor(first / 60)),
+            end: Math.max(prefEnd, Math.ceil(last / 60)),
         };
-    }, [entries]);
+    }, [entries, prefStart, prefEnd]);
 
     const [view, setView] = useState('week');
     const [dayN, setDayN] = useState(dayList.some((d) => d.n === todayN) ? todayN : dayList[0]?.n ?? 1);
@@ -513,7 +523,9 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
                         {/* Week view (also what prints) */}
                         <div className={view === 'week' ? '' : 'hidden print:block'}>
                             <WeekGrid entries={visible} dayList={dayList} colors={colors} todayN={todayN} range={range} onSelect={openDialog} />
-                            <p className="mt-2 text-xs text-[#607184] print:hidden">Tip: select a class in the grid to edit it.</p>
+                            <p className="mt-2 text-xs text-[#607184] print:hidden">
+                                Tip: select a class in the grid to edit it. The visible hours can be changed in Settings &gt; Profile &amp; preferences.
+                            </p>
                         </div>
 
                         {/* Day view */}

@@ -7,6 +7,7 @@ use Inertia\Inertia;
 use App\Models\User;
 use App\Http\Controllers\LessonPlan\LessonPlanController;
 use App\Http\Controllers\Material\MaterialController;
+use App\Http\Controllers\Dashboard\DashboardController;
 
 Route::get('/', function () {
 
@@ -22,19 +23,13 @@ Route::get('/', function () {
 
 Route::middleware(['auth'])->group(function () {
 
-    Route::get('/dashboard', fn() => Inertia::render('Dashboard'))->name('dashboard');
+    Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    Route::get('/schedule', fn() => Inertia::render('Schedule'))->name('schedule');
+    //Route::get('/students', fn() => Inertia::render('Students'))->name('students');
 
-    Route::get('/lesson-plans', fn() => Inertia::render('LessonPlan'))->name('lesson-plan');
+   // Route::get('/attendance', fn() => Inertia::render('Attendance'))->name('attendance');
 
-    Route::get('/materials', fn() => Inertia::render('Materials'))->name('materials');
-
-    Route::get('/students', fn() => Inertia::render('Students'))->name('students');
-
-    Route::get('/attendance', fn() => Inertia::render('Attendance'))->name('attendance');
-
-    Route::get('/grades', fn() => Inertia::render('Grades'))->name('grades');
+   // Route::get('/grades', fn() => Inertia::render('Grades'))->name('grades');
 
     Route::resource('materials', MaterialController::class)
     ->only(['index', 'store', 'update', 'destroy'])

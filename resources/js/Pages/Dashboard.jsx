@@ -1,19 +1,47 @@
 import { Head, Link } from '@inertiajs/react';
 import {
-    AlertTriangle, ArrowRight, CalendarCheck, ClipboardCheck,
-    ClipboardList, FilePlus2, FileText, GraduationCap,
+    AlertTriangle, ArrowRight, ClipboardCheck, ClipboardList,
+    FilePlus2, FileText, FolderOpen, GraduationCap, Library,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-    attendanceWeek, checkingQueue, recentLessonPlans,
-    tasks, todaySchedule, upcomingExams,
-} from '@/data/dashboardSample';
 import AppLayout from '@/layouts/AppLayout';
 
 /* Theme: Navy #17324D | Teal #247A73 | Mint #E8F3F1 | Border #D8E0E8 | Gray #607184
           Warm #E6B85C | Success #2E8B65 | Warning #C58A2B | Danger #C65353 */
+
+/* ---------- helpers ---------- */
+
+const DAY_MS = 86400000;
+const SOON_DAYS = 3;
+
+const parseISO = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const startOfToday = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+const formatDate = (iso) => (iso ? parseISO(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+
+/** Formats "HH:MM" using the user's time-format preference. */
+const makeFormatTime = (timeFormat) => (t) => {
+    const [h, m] = t.split(':').map(Number);
+    if (timeFormat === '24h') return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+};
+
+/** Describes a due date and how urgent it is. */
+function dueInfo(iso, status) {
+    if (status === 'Completed') return { label: 'Done', tone: 'normal' };
+    if (!iso) return { label: 'No due date', tone: 'normal' };
+
+    const days = Math.round((parseISO(iso) - startOfToday()) / DAY_MS);
+    if (days < 0) return { label: `Overdue by ${-days} day${days === -1 ? '' : 's'}`, tone: 'overdue' };
+    if (days === 0) return { label: 'Due today', tone: 'soon' };
+    if (days === 1) return { label: 'Due tomorrow', tone: 'soon' };
+    return { label: `Due ${formatDate(iso)}`, tone: days <= SOON_DAYS ? 'soon' : 'normal' };
+}
+
+const dueColors = { overdue: '#A63F3F', soon: '#8A5F12', normal: '#607184' };
 
 /* ---------- small building blocks ---------- */
 
@@ -66,8 +94,6 @@ function StatusBadge({ status }) {
     );
 }
 
-const dueColors = { overdue: '#A63F3F', soon: '#8A5F12', normal: '#607184' };
-
 /* ---------- stat tiles ---------- */
 
 function StatTile({ icon: Icon, label, value, hint, tone = '#247A73', toneBg = '#E8F3F1' }) {
@@ -97,7 +123,19 @@ const stateChip = {
     upcoming: null,
 };
 
-function ScheduleList({ items }) {
+/** Adds done / now / next / upcoming based on the current time. */
+function withStates(items, nowMin) {
+    let nextFound = false;
+    return items.map((c) => {
+        let state = 'upcoming';
+        if (toMin(c.end) <= nowMin) state = 'done';
+        else if (toMin(c.start) <= nowMin) state = 'now';
+        else if (!nextFound) { state = 'next'; nextFound = true; }
+        return { ...c, state };
+    });
+}
+
+function ScheduleList({ items, formatTime }) {
     if (!items.length) return <EmptyState>No classes scheduled today.</EmptyState>;
 
     return (
@@ -114,12 +152,12 @@ function ScheduleList({ items }) {
                         aria-current={isNow ? 'true' : undefined}
                     >
                         <div className="w-28 shrink-0 text-sm">
-                            <p className="font-medium text-[#17324D]">{c.start}</p>
-                            <p className="text-xs text-[#607184]">to {c.end}</p>
+                            <p className="font-medium text-[#17324D]">{formatTime(c.start)}</p>
+                            <p className="text-xs text-[#607184]">to {formatTime(c.end)}</p>
                         </div>
                         <div className="min-w-0 flex-1">
                             <p className="truncate font-medium text-[#17324D]">{c.subject}</p>
-                            <p className="truncate text-sm text-[#607184]">{c.section} · {c.room}</p>
+                            <p className="truncate text-sm text-[#607184]">{c.section}{c.room ? ` · ${c.room}` : ''}</p>
                         </div>
                         {chip && (
                             <span
@@ -136,130 +174,27 @@ function ScheduleList({ items }) {
     );
 }
 
-/* ---------- deadlines ---------- */
+/* ---------- tasks, checking queue, exams ---------- */
 
 function TaskList({ items }) {
     if (!items.length) return <EmptyState>Nothing pending. Nice work!</EmptyState>;
 
     return (
         <ul className="divide-y divide-[#D8E0E8]">
-            {items.map((t) => (
-                <li key={t.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                    <div className="min-w-0">
-                        <p className="font-medium leading-snug text-[#17324D]">{t.title}</p>
-                        <p className="mt-0.5 text-xs text-[#607184]">
-                            {t.category} · {t.priority} priority
-                        </p>
-                        <p className="mt-0.5 text-xs font-medium" style={{ color: dueColors[t.dueTone] }}>
-                            {t.due}
-                        </p>
-                    </div>
-                    <StatusBadge status={t.status} />
-                </li>
-            ))}
-        </ul>
-    );
-}
-
-/* ---------- attendance graph (no chart library needed) ---------- */
-
-function AttendanceChart({ data }) {
-    const { classSize, days, sectionLabel } = data;
-    const totals = days.reduce(
-        (a, d) => ({ present: a.present + d.present, late: a.late + d.late, absent: a.absent + d.absent }),
-        { present: 0, late: 0, absent: 0 },
-    );
-    const rate = Math.round(((totals.present + totals.late) / (classSize * days.length)) * 100);
-
-    const summary =
-        `Attendance for ${sectionLabel}, ${classSize} students. ` +
-        days.map((d) => `${d.day}: ${d.present} present, ${d.late} late, ${d.absent} absent`).join('. ');
-
-    const legend = [
-        { label: 'Present', color: '#247A73' },
-        { label: 'Late',    color: '#E6B85C' },
-        { label: 'Absent',  color: '#C65353' },
-    ];
-
-    return (
-        <div>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-                <p className="text-sm text-[#607184]">
-                    <span className="text-2xl font-semibold text-[#17324D]">{rate}%</span>{' '}
-                    average attendance · {totals.absent} absences this week
-                </p>
-                <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#607184]">
-                    {legend.map((l) => (
-                        <li key={l.label} className="flex items-center gap-1.5">
-                            <span className="size-2.5 rounded-sm" style={{ backgroundColor: l.color }} aria-hidden />
-                            {l.label}
-                        </li>
-                    ))}
-                </ul>
-            </div>
-
-            <div role="img" aria-label={summary}>
-                <div className="flex h-44 items-end gap-3 border-b border-[#D8E0E8] sm:gap-6">
-                    {days.map((d) => (
-                        <div
-                            key={d.day}
-                            className="flex h-full flex-1 flex-col-reverse overflow-hidden rounded-t-md"
-                            title={`${d.day}: ${d.present} present, ${d.late} late, ${d.absent} absent`}
-                        >
-                            {[
-                                { n: d.present, color: '#247A73' },
-                                { n: d.late,    color: '#E6B85C' },
-                                { n: d.absent,  color: '#C65353' },
-                            ].map((seg, i) =>
-                                seg.n > 0 ? (
-                                    <div
-                                        key={i}
-                                        style={{ height: `${(seg.n / classSize) * 100}%`, backgroundColor: seg.color }}
-                                    />
-                                ) : null,
-                            )}
-                        </div>
-                    ))}
-                </div>
-                <div className="mt-2 flex gap-3 sm:gap-6">
-                    {days.map((d) => (
-                        <div key={d.day} className="flex-1 text-center">
-                            <p className="text-sm font-medium text-[#17324D]">{d.day}</p>
-                            <p className="text-xs text-[#607184]">{d.present + d.late}/{classSize}</p>
-                        </div>
-                    ))}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/* ---------- checking queue ---------- */
-
-function CheckingQueue({ items }) {
-    if (!items.length) return <EmptyState>All activities are checked.</EmptyState>;
-
-    return (
-        <ul className="space-y-4">
-            {items.map((q) => {
-                const pct = Math.round((q.checked / q.total) * 100);
+            {items.map((t) => {
+                const due = dueInfo(t.due, t.status);
                 return (
-                    <li key={q.id}>
-                        <div className="flex items-baseline justify-between gap-2">
-                            <p className="truncate font-medium text-[#17324D]">{q.title}</p>
-                            <p className="shrink-0 text-xs text-[#607184]">{q.checked}/{q.total} checked</p>
+                    <li key={t.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                        <div className="min-w-0">
+                            <p className="font-medium leading-snug text-[#17324D]">{t.title}</p>
+                            <p className="mt-0.5 text-xs text-[#607184]">
+                                {t.category}{t.priority ? ` · ${t.priority} priority` : ''}
+                            </p>
+                            <p className="mt-0.5 text-xs font-medium" style={{ color: dueColors[due.tone] }}>
+                                {due.label}
+                            </p>
                         </div>
-                        <p className="mb-1.5 truncate text-xs text-[#607184]">{q.classLabel}</p>
-                        <div
-                            className="h-2 overflow-hidden rounded-full bg-[#E8F3F1]"
-                            role="progressbar"
-                            aria-valuenow={pct}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-label={`${q.title} checking progress`}
-                        >
-                            <div className="h-full rounded-full bg-[#247A73]" style={{ width: `${pct}%` }} />
-                        </div>
+                        <StatusBadge status={t.status} />
                     </li>
                 );
             })}
@@ -267,27 +202,50 @@ function CheckingQueue({ items }) {
     );
 }
 
-/* ---------- exams & lesson plans ---------- */
+function CheckingQueue({ items }) {
+    if (!items.length) return <EmptyState>All activities are checked.</EmptyState>;
+
+    return (
+        <ul className="divide-y divide-[#D8E0E8]">
+            {items.map((q) => {
+                const due = dueInfo(q.due, q.status);
+                return (
+                    <li key={q.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                        <div className="min-w-0">
+                            <p className="truncate font-medium text-[#17324D]">{q.title}</p>
+                            <p className="text-xs font-medium" style={{ color: dueColors[due.tone] }}>{due.label}</p>
+                        </div>
+                        <StatusBadge status={q.status} />
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
 
 function ExamList({ items }) {
     if (!items.length) return <EmptyState>No upcoming examinations.</EmptyState>;
+
     return (
         <ul className="divide-y divide-[#D8E0E8]">
             {items.map((e) => (
                 <li key={e.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                     <div className="min-w-0">
                         <p className="truncate font-medium text-[#17324D]">{e.title}</p>
-                        <p className="text-xs text-[#607184]">{e.date} · {e.section}</p>
+                        <p className="text-xs text-[#607184]">{formatDate(e.due)}</p>
                     </div>
-                    <StatusBadge status={e.prep} />
+                    <StatusBadge status={e.status} />
                 </li>
             ))}
         </ul>
     );
 }
 
+/* ---------- lesson plans & materials ---------- */
+
 function LessonPlanList({ items }) {
     if (!items.length) return <EmptyState>No lesson plans yet.</EmptyState>;
+
     return (
         <ul className="divide-y divide-[#D8E0E8]">
             {items.map((l) => (
@@ -300,7 +258,7 @@ function LessonPlanList({ items }) {
                             <FileText className="size-4 shrink-0 text-[#607184]" aria-hidden />
                             <div className="min-w-0">
                                 <p className="truncate font-medium text-[#17324D]">{l.topic}</p>
-                                <p className="text-xs text-[#607184]">{l.subject} · {l.date}</p>
+                                <p className="text-xs text-[#607184]">{l.subject}{l.date ? ` · ${formatDate(l.date)}` : ''}</p>
                             </div>
                         </div>
                         <StatusBadge status={l.status} />
@@ -311,43 +269,103 @@ function LessonPlanList({ items }) {
     );
 }
 
-/* ---------- page ---------- */
-
-export default function Dashboard() {
-    const overdueCount = tasks.filter((t) => t.status === 'Overdue').length;
-    const pendingCount = tasks.filter((t) => t.status !== 'Completed' && t.status !== 'Overdue').length;
-    const toCheck = checkingQueue.reduce((sum, q) => sum + (q.total - q.checked), 0);
+function MaterialList({ items }) {
+    if (!items.length) return <EmptyState>No teaching materials yet.</EmptyState>;
 
     return (
-        <AppLayout
+        <ul className="divide-y divide-[#D8E0E8]">
+            {items.map((m) => (
+                <li key={m.id}>
+                    <Link
+                        href="/materials"
+                        className="-mx-2 flex items-center justify-between gap-3 rounded-md px-2 py-3 hover:bg-[#E8F3F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]"
+                    >
+                        <div className="flex min-w-0 items-center gap-3">
+                            <FolderOpen className="size-4 shrink-0 text-[#607184]" aria-hidden />
+                            <div className="min-w-0">
+                                <p className="truncate font-medium text-[#17324D]">{m.title}</p>
+                                <p className="truncate text-xs text-[#607184]">
+                                    {[m.category, m.subject].filter(Boolean).join(' · ')}
+                                    {m.addedAt ? ` · added ${formatDate(m.addedAt)}` : ''}
+                                </p>
+                            </div>
+                        </div>
+                        <span className="shrink-0 rounded bg-[#EEF2F6] px-2 py-0.5 text-xs font-medium text-[#4A5B6E]">{m.type}</span>
+                    </Link>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+/* ---------- page ---------- */
+
+const EMPTY = {
+    stats: { classesToday: 0, toCheck: 0, pending: 0, overdue: 0, materials: 0 },
+    todaySchedule: [], tasks: [], checking: [], exams: [], lessonPlans: [], materials: [],
+};
+
+export default function Dashboard({ dashboard = EMPTY, preferences = { timeFormat: '12h' } }) {
+    const { stats, todaySchedule, tasks, checking, exams, lessonPlans, materials } = { ...EMPTY, ...dashboard };
+    const formatTime = makeFormatTime(preferences.timeFormat);
+
+    // Keeps the Done / Now / Next chips current while the page stays open.
+    const [nowMin, setNowMin] = useState(() => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); });
+    useEffect(() => {
+        const id = setInterval(() => { const n = new Date(); setNowMin(n.getHours() * 60 + n.getMinutes()); }, 60000);
+        return () => clearInterval(id);
+    }, []);
+
+    const schedule = withStates(todaySchedule, nowMin);
+    const next = schedule.find((c) => c.state === 'next');
+    const current = schedule.find((c) => c.state === 'now');
+    const classesHint = current
+        ? `Now: ${current.subject}`
+        : next ? `Next: ${next.subject} at ${formatTime(next.start)}`
+        : schedule.length ? 'All done for today' : 'No classes today';
+
+    return (
+      <AppLayout
             title="Dashboard"
             description="Your teaching day at a glance."
             actions={
                 <>
-                    <Button asChild variant="outline" className="border-[#D8E0E8] bg-white text-[#17324D] hover:bg-[#E8F3F1]">
-                        <Link href="/attendance"><CalendarCheck className="mr-2 size-4" aria-hidden />Record attendance</Link>
-                    </Button>
-                    <Button asChild className="bg-[#247A73] text-white hover:bg-[#1d6560]">
-                        <Link href="/lesson-plans"><FilePlus2 className="mr-2 size-4" aria-hidden />New lesson plan</Link>
-                    </Button>
+                <Button
+                    nativeButton={false}
+                    render={<Link href="/materials" />}
+                    variant="outline"
+                    className="flex-1 border-[#D8E0E8] bg-white text-[#17324D] hover:bg-[#E8F3F1] sm:flex-none"
+                >
+                    <Library aria-hidden />
+                    <span>Materials</span>
+                </Button>
+                <Button
+                    nativeButton={false}
+                    render={<Link href="/lesson-plans" />}
+                    className="flex-1 bg-[#247A73] text-white hover:bg-[#1d6560] sm:flex-none"
+                >
+                    <FilePlus2 aria-hidden />
+                    <span className="sm:hidden">New plan</span>
+                    <span className="hidden sm:inline">New lesson plan</span>
+                </Button>
                 </>
             }
-        >
+            >
             <Head title="Dashboard" />
 
             <div className="space-y-4">
                 {/* Summary tiles */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <StatTile icon={GraduationCap} label="Classes today" value={todaySchedule.length} hint="Next: English at 9:30 AM" />
-                    <StatTile icon={ClipboardCheck} label="Papers to check" value={toCheck} hint={`${checkingQueue.length} activities in queue`} />
-                    <StatTile icon={ClipboardList} label="Pending tasks" value={pendingCount} hint="Due this week" tone="#8A5F12" toneBg="#FBF1DB" />
-                    <StatTile icon={AlertTriangle} label="Overdue" value={overdueCount} hint="Needs attention" tone="#A63F3F" toneBg="#F9E6E6" />
+                    <StatTile icon={GraduationCap} label="Classes today" value={stats.classesToday} hint={classesHint} />
+                    <StatTile icon={ClipboardCheck} label="To check" value={stats.toCheck} hint="Checking tasks open" />
+                    <StatTile icon={ClipboardList} label="Pending tasks" value={stats.pending} hint="Not yet due" tone="#8A5F12" toneBg="#FBF1DB" />
+                    <StatTile icon={AlertTriangle} label="Overdue" value={stats.overdue} hint="Needs attention" tone="#A63F3F" toneBg="#F9E6E6" />
                 </div>
 
                 {/* Schedule + deadlines */}
                 <div className="grid gap-4 lg:grid-cols-3">
                     <Panel title="Today's schedule" description="Your classes in order" href="/schedule" linkLabel="Full timetable" className="lg:col-span-2">
-                        <ScheduleList items={todaySchedule} />
+                        <ScheduleList items={schedule} formatTime={formatTime} />
                     </Panel>
 
                     <Panel title="Deadlines & tasks" description="Overdue first, then due soon" href="/tasks">
@@ -355,25 +373,29 @@ export default function Dashboard() {
                     </Panel>
                 </div>
 
-                {/* Attendance graph + checking queue */}
-                <div className="grid gap-4 lg:grid-cols-3">
-                    <Panel title="Attendance this week" description={attendanceWeek.sectionLabel} href="/attendance" className="lg:col-span-2">
-                        <AttendanceChart data={attendanceWeek} />
+                {/* Checking queue + exams */}
+                <div className="grid gap-4 md:grid-cols-2">
+                    <Panel title="Checking queue" description="Activities waiting to be checked" href="/tasks">
+                        <CheckingQueue items={checking} />
                     </Panel>
 
-                    <Panel title="Checking queue" description="Activities waiting to be checked" href="/tasks">
-                        <CheckingQueue items={checkingQueue} />
+                    <Panel title="Upcoming examinations" description="Preparation status" href="/tasks">
+                        <ExamList items={exams} />
                     </Panel>
                 </div>
 
-                {/* Exams + lesson plans */}
+                {/* Lesson plans + materials */}
                 <div className="grid gap-4 md:grid-cols-2">
-                    <Panel title="Upcoming examinations" description="Preparation status" href="/tasks">
-                        <ExamList items={upcomingExams} />
+                    <Panel title="Recent lesson plans" description="Jump back in" href="/lesson-plans">
+                        <LessonPlanList items={lessonPlans} />
                     </Panel>
 
-                    <Panel title="Recent lesson plans" description="Jump back in" href="/lesson-plans">
-                        <LessonPlanList items={recentLessonPlans} />
+                    <Panel
+                        title="Teaching materials"
+                        description={`${stats.materials} file${stats.materials === 1 ? '' : 's'} in your library · most recent`}
+                        href="/materials"
+                    >
+                        <MaterialList items={materials} />
                     </Panel>
                 </div>
             </div>
