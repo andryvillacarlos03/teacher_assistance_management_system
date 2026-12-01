@@ -28,8 +28,6 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/lesson-plans', fn() => Inertia::render('LessonPlan'))->name('lesson-plan');
 
-    Route::get('/tasks', fn() => Inertia::render('Tasks'))->name('tasks');
-
     Route::get('/materials', fn() => Inertia::render('Materials'))->name('materials');
 
     Route::get('/students', fn() => Inertia::render('Students'))->name('students');
@@ -64,3 +62,4 @@ require __DIR__.'/auth.php';
 require __DIR__.'/setting.php';
 require __DIR__.'/student.php';
 require __DIR__.'/schedule.php';
+require __DIR__.'/task.php';

@@ -1,7 +1,7 @@
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import {
     AlertTriangle, BookOpenText, Check, ClipboardCheck, ClipboardList, Clock,
-    FileText, FolderOpen, Minus, Pencil, Plus, Search, Trash2,
+    FileText, FolderOpen, History, Minus, Pencil, Plus, Search, Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -13,8 +13,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { sections, subjects } from '@/data/scheduleSample';
-import { initialTasks } from '@/data/tasksSample';
 import AppLayout from '@/layouts/AppLayout';
 
 /* Theme: Navy #17324D | Teal #247A73 | Mint #E8F3F1 | Border #D8E0E8 | Gray #607184
@@ -22,12 +20,16 @@ import AppLayout from '@/layouts/AppLayout';
 
 /* ---------- config & helpers ---------- */
 
+const TASKS_URL = '/tasks';
+
+// Keys match the TaskCategory / TaskPriority / TaskStatus enum values on the server.
 const categories = {
-    lesson_prep:    { label: 'Lesson prep',    icon: BookOpenText,   bg: '#E8F3F1', fg: '#1B5F59' },
-    checking:       { label: 'Checking',       icon: ClipboardCheck, bg: '#E6EDF5', fg: '#17324D' },
-    examination:    { label: 'Examination',    icon: FileText,       bg: '#FBF1DB', fg: '#6F4B0E' },
-    paperwork:      { label: 'Paperwork',      icon: FolderOpen,     bg: '#EEF2F6', fg: '#4A5B6E' },
-    grade_encoding: { label: 'Grade encoding', icon: Pencil,         bg: '#E3F3EA', fg: '#1F6B4B' },
+    lesson_preparation: { label: 'Lesson prep',    icon: BookOpenText,   bg: '#E8F3F1', fg: '#1B5F59' },
+    checking:           { label: 'Checking',       icon: ClipboardCheck, bg: '#E6EDF5', fg: '#17324D' },
+    examination:        { label: 'Examination',    icon: FileText,       bg: '#FBF1DB', fg: '#6F4B0E' },
+    paperwork:          { label: 'Paperwork',      icon: FolderOpen,     bg: '#EEF2F6', fg: '#4A5B6E' },
+    grade_encoding:     { label: 'Grade encoding', icon: Pencil,         bg: '#E3F3EA', fg: '#1F6B4B' },
+    other:              { label: 'Other',          icon: ClipboardList,  bg: '#EEF2F6', fg: '#4A5B6E' },
 };
 
 const priorities = {
@@ -43,9 +45,6 @@ const statusStyles = {
     overdue:     { label: 'Overdue',     bg: '#F9E6E6', fg: '#A63F3F', dot: '#C65353' },
 };
 
-const subjectName = (id) => subjects.find((s) => s.id === id)?.name;
-const classLabel = (t) => [subjectName(t.subject), t.section].filter(Boolean).join(' · ');
-
 const toISO = (d) => d.toLocaleDateString('en-CA');
 const parseISO = (iso) => {
     const [y, m, d] = iso.split('-').map(Number);
@@ -53,30 +52,31 @@ const parseISO = (iso) => {
 };
 const diffDays = (a, b) => Math.round((parseISO(a) - parseISO(b)) / 86400000);
 
-const effStatus = (t, today) => (t.status !== 'completed' && t.due && t.due < today ? 'overdue' : t.status);
+const effStatus = (t, today) => (t.status !== 'completed' && t.due_date && t.due_date < today ? 'overdue' : t.status);
 
 function dueInfo(t, today) {
-    if (!t.due) return { label: 'No due date', color: '#607184' };
-    const n = diffDays(t.due, today);
-    const short = parseISO(t.due).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    if (!t.due_date) return { label: 'No due date', color: '#607184' };
+    const n = diffDays(t.due_date, today);
+    const short = parseISO(t.due_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     if (t.status === 'completed') return { label: short, color: '#607184' };
     if (n < 0) return { label: `${-n} day${n === -1 ? '' : 's'} overdue`, color: '#A63F3F' };
     if (n === 0) return { label: 'Today', color: '#8A5F12' };
     if (n === 1) return { label: 'Tomorrow', color: '#8A5F12' };
-    if (n <= 6) return { label: parseISO(t.due).toLocaleDateString(undefined, { weekday: 'long' }), color: '#607184' };
+    if (n <= 6) return { label: parseISO(t.due_date).toLocaleDateString(undefined, { weekday: 'long' }), color: '#607184' };
     return { label: short, color: '#607184' };
 }
 
 const fmtStamp = (iso) =>
     new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-const sortTasks = (list, today) =>
+// Open tasks first, then soonest due date, then highest priority.
+const sortTasks = (list) =>
     [...list].sort((a, b) => {
         const ac = a.status === 'completed' ? 1 : 0;
         const bc = b.status === 'completed' ? 1 : 0;
         if (ac !== bc) return ac - bc;
-        const ad = a.due || '9999';
-        const bd = b.due || '9999';
+        const ad = a.due_date || '9999';
+        const bd = b.due_date || '9999';
         if (ad !== bd) return ad.localeCompare(bd);
         return priorities[a.priority].rank - priorities[b.priority].rank;
     });
@@ -84,6 +84,19 @@ const sortTasks = (list, today) =>
 const selectCls =
     'h-9 w-full rounded-md border border-[#D8E0E8] bg-white px-3 text-sm text-[#17324D] ' +
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]';
+
+const blankForm = {
+    id: null, title: '', description: '', category: 'lesson_preparation', priority: 'medium',
+    due_date: '', status: 'pending', subject_id: '', section_id: '', checked_items: 0, total_items: 0,
+};
+
+const toForm = (t) => ({
+    ...blankForm,
+    ...t,
+    description: t.description ?? '',
+    subject_id: t.subject_id ?? '',
+    section_id: t.section_id ?? '',
+});
 
 /* ---------- small building blocks ---------- */
 
@@ -98,7 +111,7 @@ function StatusBadge({ status }) {
 }
 
 function CategoryChip({ category }) {
-    const c = categories[category];
+    const c = categories[category] ?? categories.other;
     const Icon = c.icon;
     return (
         <span className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: c.bg, color: c.fg }}>
@@ -173,8 +186,8 @@ function Field({ id, label, hint, error, children }) {
 function RowActions({ task, handlers }) {
     return (
         <div className="flex gap-0.5">
-            <Button variant="ghost" size="icon" className="size-8 text-[#607184] hover:bg-[#E8F3F1]" aria-label={`Open ${task.title}`} onClick={() => handlers.onOpen(task)}>
-                <Clock className="size-4" />
+            <Button variant="ghost" size="icon" className="size-8 text-[#607184] hover:bg-[#E8F3F1]" aria-label={`View progress history for ${task.title}`} onClick={() => handlers.onOpen(task)}>
+                <History className="size-4" />
             </Button>
             <Button variant="ghost" size="icon" className="size-8 text-[#607184] hover:bg-[#E8F3F1]" aria-label={`Edit ${task.title}`} onClick={() => handlers.onEdit(task)}>
                 <Pencil className="size-4" />
@@ -204,6 +217,7 @@ function TaskTable({ tasks, today, handlers }) {
                     {tasks.map((t) => {
                         const due = dueInfo(t, today);
                         const done = t.status === 'completed';
+                        const label = handlers.label(t);
                         return (
                             <tr key={t.id} className="hover:bg-[#F4FAF9]">
                                 <td className="px-4 py-3"><CompleteButton task={t} onToggle={handlers.onToggle} /></td>
@@ -216,7 +230,7 @@ function TaskTable({ tasks, today, handlers }) {
                                     </button>
                                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                                         <CategoryChip category={t.category} />
-                                        {classLabel(t) && <span className="truncate text-xs text-[#607184]">{classLabel(t)}</span>}
+                                        {label && <span className="truncate text-xs text-[#607184]">{label}</span>}
                                     </div>
                                 </td>
                                 <td className="whitespace-nowrap px-4 py-3"><PriorityLabel priority={t.priority} /></td>
@@ -238,6 +252,7 @@ function TaskCards({ tasks, today, handlers }) {
             {tasks.map((t) => {
                 const due = dueInfo(t, today);
                 const done = t.status === 'completed';
+                const label = handlers.label(t);
                 return (
                     <li key={t.id} className="rounded-lg border border-[#D8E0E8] bg-white p-3 shadow-sm">
                         <div className="flex items-start gap-3">
@@ -254,7 +269,7 @@ function TaskCards({ tasks, today, handlers }) {
                                     <span className="font-medium" style={{ color: due.color }}>{due.label}</span>
                                     <span className="text-[#607184]"> · {priorities[t.priority].label} priority</span>
                                 </p>
-                                {classLabel(t) && <p className="text-xs text-[#607184]">{classLabel(t)}</p>}
+                                {label && <p className="text-xs text-[#607184]">{label}</p>}
                             </div>
                         </div>
                         <div className="mt-2 flex justify-end border-t border-[#D8E0E8] pt-2"><RowActions task={t} handlers={handlers} /></div>
@@ -283,7 +298,6 @@ function AllTasksView({ tasks, today, handlers, onNew }) {
                 .filter((t) => category === 'all' || t.category === category)
                 .filter((t) => priority === 'all' || t.priority === priority)
                 .filter((t) => !q || t.title.toLowerCase().includes(q)),
-            today,
         );
     }, [tasks, today, search, status, category, priority]);
 
@@ -350,7 +364,7 @@ function AllTasksView({ tasks, today, handlers, onNew }) {
 /* ---------- overdue view ---------- */
 
 function OverdueView({ tasks, today, handlers }) {
-    const list = sortTasks(tasks.filter((t) => effStatus(t, today) === 'overdue'), today);
+    const list = sortTasks(tasks.filter((t) => effStatus(t, today) === 'overdue'));
     if (!list.length) {
         return (
             <div className="rounded-lg border border-dashed border-[#D8E0E8] bg-white p-10 text-center">
@@ -372,7 +386,7 @@ function OverdueView({ tasks, today, handlers }) {
 /* ---------- checking queue ---------- */
 
 function CheckingQueue({ tasks, today, handlers, onNew }) {
-    const queue = sortTasks(tasks.filter((t) => t.category === 'checking' && t.status !== 'completed'), today);
+    const queue = sortTasks(tasks.filter((t) => t.category === 'checking' && t.status !== 'completed'));
 
     if (!queue.length) {
         return (
@@ -389,7 +403,8 @@ function CheckingQueue({ tasks, today, handlers, onNew }) {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {queue.map((t) => {
                 const due = dueInfo(t, today);
-                const left = Math.max(t.total - t.checked, 0);
+                const left = Math.max(t.total_items - t.checked_items, 0);
+                const label = handlers.label(t);
                 return (
                     <article key={t.id} className="flex flex-col rounded-lg border border-[#D8E0E8] bg-white p-4 shadow-sm">
                         <div className="flex items-start justify-between gap-2">
@@ -397,7 +412,7 @@ function CheckingQueue({ tasks, today, handlers, onNew }) {
                                 <button type="button" onClick={() => handlers.onOpen(t)} className="text-left font-medium text-[#17324D] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]">
                                     {t.title}
                                 </button>
-                                {classLabel(t) && <p className="mt-0.5 truncate text-xs text-[#607184]">{classLabel(t)}</p>}
+                                {label && <p className="mt-0.5 truncate text-xs text-[#607184]">{label}</p>}
                             </div>
                             <StatusBadge status={effStatus(t, today)} />
                         </div>
@@ -409,20 +424,20 @@ function CheckingQueue({ tasks, today, handlers, onNew }) {
 
                         <div className="mt-4">
                             <div className="mb-1.5 flex items-baseline justify-between text-sm">
-                                <span className="font-medium text-[#17324D]">{t.checked} of {t.total} checked</span>
+                                <span className="font-medium text-[#17324D]">{t.checked_items} of {t.total_items} checked</span>
                                 <span className="text-xs text-[#607184]">{left} left</span>
                             </div>
-                            <ProgressBar value={t.checked} total={t.total} label={`${t.title} checking progress`} />
+                            <ProgressBar value={t.checked_items} total={t.total_items} label={`${t.title} checking progress`} />
                         </div>
 
                         <div className="mt-4 flex flex-wrap items-center gap-2">
-                            <Button variant="outline" size="icon" className="size-9 border-[#D8E0E8]" aria-label={`One fewer paper checked for ${t.title}`} disabled={t.checked <= 0} onClick={() => handlers.onChecked(t, t.checked - 1)}>
+                            <Button variant="outline" size="icon" className="size-9 border-[#D8E0E8]" aria-label={`One fewer paper checked for ${t.title}`} disabled={t.checked_items <= 0} onClick={() => handlers.onChecked(t, { delta: -1 })}>
                                 <Minus className="size-4" />
                             </Button>
-                            <Button variant="outline" size="icon" className="size-9 border-[#D8E0E8]" aria-label={`One more paper checked for ${t.title}`} disabled={t.checked >= t.total} onClick={() => handlers.onChecked(t, t.checked + 1)}>
+                            <Button variant="outline" size="icon" className="size-9 border-[#D8E0E8]" aria-label={`One more paper checked for ${t.title}`} disabled={t.checked_items >= t.total_items} onClick={() => handlers.onChecked(t, { delta: 1 })}>
                                 <Plus className="size-4" />
                             </Button>
-                            <Button onClick={() => handlers.onChecked(t, t.total)} className="ml-auto bg-[#247A73] text-white hover:bg-[#1d6560]">
+                            <Button onClick={() => handlers.onChecked(t, { checked_items: t.total_items })} className="ml-auto bg-[#247A73] text-white hover:bg-[#1d6560]">
                                 <Check className="mr-1.5 size-4" aria-hidden />All checked
                             </Button>
                         </div>
@@ -435,34 +450,46 @@ function CheckingQueue({ tasks, today, handlers, onNew }) {
 
 /* ---------- create / edit dialog ---------- */
 
-function TaskFormDialog({ open, onOpenChange, initial, onSave }) {
-    const [form, setForm] = useState(
-        initial ?? {
-            id: null, title: '', description: '', category: 'lesson_prep', priority: 'medium',
-            due: '', status: 'pending', subject: '', section: '', checked: 0, total: 0, updates: [],
-        },
-    );
+function TaskFormDialog({ open, onOpenChange, initial, subjects, sections, busy, onSave }) {
+    const [form, setForm] = useState(initial ? toForm(initial) : blankForm);
     const [errors, setErrors] = useState({});
     const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
     const isChecking = form.category === 'checking';
+
+    // Offer sections of the active academic year, plus the one already chosen.
+    const sectionChoices = sections.filter((s) => s.active || String(s.id) === String(form.section_id));
 
     const submit = (e) => {
         e.preventDefault();
         const errs = {};
         if (!form.title.trim()) errs.title = 'Enter a task title.';
-        if (!form.due) errs.due = 'Choose a due date.';
+        if (!form.due_date) errs.due_date = 'Choose a due date.';
         if (isChecking) {
-            if (!(Number(form.total) >= 1)) errs.total = 'Enter how many papers to check.';
-            else if (Number(form.checked) < 0 || Number(form.checked) > Number(form.total)) errs.checked = 'Checked cannot be more than the total.';
+            const total = Number(form.total_items);
+            const checked = Number(form.checked_items || 0);
+            if (!(total >= 1)) errs.total_items = 'Enter how many papers to check.';
+            else if (checked < 0 || checked > total) errs.checked_items = 'Checked cannot be more than the total.';
         }
         setErrors(errs);
         if (Object.keys(errs).length) return;
-        onSave({
-            ...form,
-            title: form.title.trim(),
-            total: isChecking ? Number(form.total) : 0,
-            checked: isChecking ? Number(form.checked) : 0,
-        });
+
+        onSave(
+            {
+                title: form.title.trim(),
+                description: form.description,
+                category: form.category,
+                priority: form.priority,
+                due_date: form.due_date,
+                status: form.status,
+                subject_id: form.subject_id,
+                section_id: form.section_id,
+                ...(isChecking
+                    ? { total_items: Number(form.total_items), checked_items: Number(form.checked_items || 0) }
+                    : {}),
+            },
+            form.id,
+            setErrors, // server-side validation errors use the same field names
+        );
     };
 
     return (
@@ -479,58 +506,58 @@ function TaskFormDialog({ open, onOpenChange, initial, onSave }) {
                     </Field>
 
                     <div className="grid gap-4 sm:grid-cols-2">
-                        <Field id="t-category" label="Category">
+                        <Field id="t-category" label="Category" error={errors.category}>
                             <select id="t-category" className={selectCls} value={form.category} onChange={(e) => set('category', e.target.value)}>
                                 {Object.entries(categories).map(([id, c]) => <option key={id} value={id}>{c.label}</option>)}
                             </select>
                         </Field>
-                        <Field id="t-priority" label="Priority">
+                        <Field id="t-priority" label="Priority" error={errors.priority}>
                             <select id="t-priority" className={selectCls} value={form.priority} onChange={(e) => set('priority', e.target.value)}>
                                 {Object.entries(priorities).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
                             </select>
                         </Field>
-                        <Field id="t-due" label="Due date" error={errors.due}>
-                            <Input id="t-due" type="date" value={form.due} onChange={(e) => set('due', e.target.value)} className="border-[#D8E0E8]" />
+                        <Field id="t-due" label="Due date" error={errors.due_date}>
+                            <Input id="t-due" type="date" value={form.due_date} onChange={(e) => set('due_date', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!errors.due_date} />
                         </Field>
-                        <Field id="t-status" label="Status">
+                        <Field id="t-status" label="Status" error={errors.status}>
                             <select id="t-status" className={selectCls} value={form.status} onChange={(e) => set('status', e.target.value)}>
                                 <option value="pending">Pending</option>
                                 <option value="in_progress">In Progress</option>
                                 <option value="completed">Completed</option>
                             </select>
                         </Field>
-                        <Field id="t-subject" label="Subject (optional)">
-                            <select id="t-subject" className={selectCls} value={form.subject} onChange={(e) => set('subject', e.target.value)}>
+                        <Field id="t-subject" label="Subject (optional)" error={errors.subject_id}>
+                            <select id="t-subject" className={selectCls} value={form.subject_id} onChange={(e) => set('subject_id', e.target.value)}>
                                 <option value="">None</option>
                                 {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
                         </Field>
-                        <Field id="t-section" label="Section (optional)">
-                            <select id="t-section" className={selectCls} value={form.section} onChange={(e) => set('section', e.target.value)}>
+                        <Field id="t-section" label="Section (optional)" error={errors.section_id}>
+                            <select id="t-section" className={selectCls} value={form.section_id} onChange={(e) => set('section_id', e.target.value)}>
                                 <option value="">None</option>
-                                {sections.map((s) => <option key={s} value={s}>{s}</option>)}
+                                {sectionChoices.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                             </select>
                         </Field>
                     </div>
 
                     {isChecking && (
                         <div className="grid gap-4 rounded-md bg-[#F8FAFC] p-3 sm:grid-cols-2">
-                            <Field id="t-total" label="Papers to check" error={errors.total}>
-                                <Input id="t-total" type="number" min="1" value={form.total} onChange={(e) => set('total', e.target.value)} className="border-[#D8E0E8] bg-white" />
+                            <Field id="t-total" label="Papers to check" error={errors.total_items}>
+                                <Input id="t-total" type="number" min="1" value={form.total_items} onChange={(e) => set('total_items', e.target.value)} className="border-[#D8E0E8] bg-white" aria-invalid={!!errors.total_items} />
                             </Field>
-                            <Field id="t-checked" label="Already checked" error={errors.checked}>
-                                <Input id="t-checked" type="number" min="0" value={form.checked} onChange={(e) => set('checked', e.target.value)} className="border-[#D8E0E8] bg-white" />
+                            <Field id="t-checked" label="Already checked" error={errors.checked_items}>
+                                <Input id="t-checked" type="number" min="0" value={form.checked_items} onChange={(e) => set('checked_items', e.target.value)} className="border-[#D8E0E8] bg-white" aria-invalid={!!errors.checked_items} />
                             </Field>
                         </div>
                     )}
 
-                    <Field id="t-desc" label="Notes (optional)">
+                    <Field id="t-desc" label="Notes (optional)" error={errors.description}>
                         <Textarea id="t-desc" value={form.description} onChange={(e) => set('description', e.target.value)} className="min-h-20 border-[#D8E0E8]" />
                     </Field>
 
                     <DialogFooter className="gap-2 sm:gap-0">
                         <Button type="button" variant="outline" className="border-[#D8E0E8]" onClick={() => onOpenChange(false)}>Cancel</Button>
-                        <Button type="submit" className="bg-[#247A73] text-white hover:bg-[#1d6560]">{initial ? 'Save changes' : 'Add task'}</Button>
+                        <Button type="submit" disabled={busy} className="bg-[#247A73] text-white hover:bg-[#1d6560]">{initial ? 'Save changes' : 'Add task'}</Button>
                     </DialogFooter>
                 </form>
             </DialogContent>
@@ -540,11 +567,11 @@ function TaskFormDialog({ open, onOpenChange, initial, onSave }) {
 
 /* ---------- details + progress history dialog ---------- */
 
-function DetailDialog({ task, today, onClose, onAddUpdate, onEdit, onDelete }) {
+function DetailDialog({ task, today, label, busy, onClose, onAddUpdate, onEdit, onDelete }) {
     const [status, setStatus] = useState(task.status);
     const [notes, setNotes] = useState('');
     const due = dueInfo(task, today);
-    const history = [...task.updates].sort((a, b) => b.at.localeCompare(a.at));
+    const classText = label(task);
 
     const submit = (e) => {
         e.preventDefault();
@@ -552,8 +579,7 @@ function DetailDialog({ task, today, onClose, onAddUpdate, onEdit, onDelete }) {
             toast.error('Add a note or change the status.');
             return;
         }
-        onAddUpdate(task, status, notes.trim());
-        setNotes('');
+        onAddUpdate(task, status, notes.trim(), () => setNotes(''));
     };
 
     return (
@@ -571,13 +597,13 @@ function DetailDialog({ task, today, onClose, onAddUpdate, onEdit, onDelete }) {
                     </DialogDescription>
                 </DialogHeader>
 
-                {classLabel(task) && <p className="text-sm text-[#607184]">{classLabel(task)}</p>}
+                {classText && <p className="text-sm text-[#607184]">{classText}</p>}
                 {task.description && <p className="whitespace-pre-line text-sm leading-relaxed">{task.description}</p>}
 
-                {task.category === 'checking' && task.total > 0 && (
+                {task.category === 'checking' && task.total_items > 0 && (
                     <div>
-                        <div className="mb-1.5 flex justify-between text-sm"><span className="font-medium">{task.checked} of {task.total} checked</span></div>
-                        <ProgressBar value={task.checked} total={task.total} label="Checking progress" />
+                        <div className="mb-1.5 flex justify-between text-sm"><span className="font-medium">{task.checked_items} of {task.total_items} checked</span></div>
+                        <ProgressBar value={task.checked_items} total={task.total_items} label="Checking progress" />
                     </div>
                 )}
 
@@ -597,18 +623,19 @@ function DetailDialog({ task, today, onClose, onAddUpdate, onEdit, onDelete }) {
                             <Textarea id="u-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What did you do? What is left?" className="min-h-16 border-[#D8E0E8] bg-white" />
                         </div>
                     </div>
-                    <div className="flex justify-end"><Button type="submit" className="bg-[#247A73] text-white hover:bg-[#1d6560]">Add update</Button></div>
+                    <div className="flex justify-end"><Button type="submit" disabled={busy} className="bg-[#247A73] text-white hover:bg-[#1d6560]">Add update</Button></div>
                 </form>
 
                 <div>
                     <p className="mb-2 text-sm font-medium">Progress history</p>
+                    {/* The server returns updates newest first. */}
                     <ol className="space-y-3 border-l-2 border-[#D8E0E8] pl-4">
-                        {history.map((u) => (
+                        {task.updates.map((u) => (
                             <li key={u.id} className="relative">
                                 <span className="absolute -left-[22px] top-1.5 size-2.5 rounded-full border-2 border-white" style={{ backgroundColor: statusStyles[u.status].dot }} aria-hidden />
                                 <div className="flex flex-wrap items-center gap-2">
                                     <StatusBadge status={u.status} />
-                                    <span className="text-xs text-[#607184]">{fmtStamp(u.at)}</span>
+                                    <span className="text-xs text-[#607184]">{fmtStamp(u.created_at)}</span>
                                 </div>
                                 {u.notes && <p className="mt-1 text-sm">{u.notes}</p>}
                             </li>
@@ -631,70 +658,89 @@ function DetailDialog({ task, today, onClose, onAddUpdate, onEdit, onDelete }) {
 
 /* ---------- page ---------- */
 
-export default function Tasks() {
+export default function Tasks({ tasks, subjects, sections }) {
     const today = toISO(new Date());
-    const [tasks, setTasks] = useState(initialTasks);
     const [view, setView] = useState('all');
     const [form, setForm] = useState({ open: false, task: null, key: 0 });
     const [openId, setOpenId] = useState(null);
     const [toDelete, setToDelete] = useState(null);
+    const [busy, setBusy] = useState(false);
 
     const openTask = tasks.find((t) => t.id === openId) ?? null;
-    const stamp = (status, notes) => ({ id: Date.now() + Math.random(), status, notes, at: new Date().toISOString() });
-    const patch = (id, fn) => setTasks((list) => list.map((t) => (t.id === id ? fn(t) : t)));
+
+    const subjectNames = useMemo(() => new Map(subjects.map((s) => [s.id, s.name])), [subjects]);
+    const sectionNames = useMemo(() => new Map(sections.map((s) => [s.id, s.name])), [sections]);
+    const label = (t) => [subjectNames.get(t.subject_id), sectionNames.get(t.section_id)].filter(Boolean).join(' · ');
+
+    /**
+     * One place for every server call: reloads only the `tasks` prop, keeps
+     * dialogs and filters as they are, and reports success or the first error.
+     */
+    const send = (method, url, data, opts = {}) => {
+        const options = {
+            only: ['tasks'],
+            preserveScroll: true,
+            preserveState: true,
+            async: opts.async ?? false,
+            onStart: () => setBusy(true),
+            onFinish: () => setBusy(false),
+            onSuccess: () => {
+                if (opts.success) toast.success(opts.success);
+                opts.onSuccess?.();
+            },
+            onError: (errs) =>
+                opts.onError
+                    ? opts.onError(errs)
+                    : toast.error(Object.values(errs)[0] ?? 'Something went wrong. Please try again.'),
+        };
+        return method === 'delete' ? router.delete(url, options) : router[method](url, data, options);
+    };
 
     const handlers = {
+        label,
         onOpen: (t) => setOpenId(t.id),
         onEdit: (t) => { setOpenId(null); setForm((f) => ({ open: true, task: t, key: f.key + 1 })); },
         onDelete: (t) => { setOpenId(null); setToDelete(t); },
         onToggle: (t) => {
             const next = t.status === 'completed' ? 'pending' : 'completed';
-            patch(t.id, (x) => ({
-                ...x, status: next,
-                checked: next === 'completed' && x.category === 'checking' ? x.total : x.checked,
-                updates: [...x.updates, stamp(next, next === 'completed' ? 'Marked as completed.' : 'Reopened.')],
-            }));
-            toast.success(next === 'completed' ? 'Task completed.' : 'Task reopened.');
+            send('patch', `${TASKS_URL}/${t.id}/status`, {
+                status: next,
+                notes: next === 'completed' ? 'Marked as completed.' : 'Reopened.',
+            }, { success: next === 'completed' ? 'Task completed.' : 'Task reopened.' });
         },
-        onChecked: (t, value) => {
-            const n = Math.min(Math.max(value, 0), t.total);
-            const finished = n === t.total;
-            patch(t.id, (x) => ({
-                ...x, checked: n,
-                status: finished ? 'completed' : n > 0 && x.status === 'pending' ? 'in_progress' : x.status,
-                updates: finished ? [...x.updates, stamp('completed', `All ${x.total} papers checked.`)] : x.updates,
-            }));
-            if (finished) toast.success('All papers checked. Task completed.');
+        // payload is { delta: 1 | -1 } or { checked_items: n }. Relative steps stay
+        // correct even when the person clicks faster than the server replies.
+        onChecked: (t, payload) => {
+            const reachesTotal = payload.checked_items === t.total_items
+                || (payload.delta === 1 && t.checked_items + 1 >= t.total_items);
+            send('patch', `${TASKS_URL}/${t.id}/progress`, payload, {
+                async: true,
+                success: reachesTotal ? 'All papers checked. Task completed.' : undefined,
+            });
         },
     };
 
-    const addUpdate = (t, status, notes) => {
-        patch(t.id, (x) => ({
-            ...x, status,
-            checked: status === 'completed' && x.category === 'checking' ? x.total : x.checked,
-            updates: [...x.updates, stamp(status, notes || `Status changed to ${statusStyles[status].label}.`)],
-        }));
-        toast.success('Progress note added.');
+    const addUpdate = (t, status, notes, onDone) => {
+        send('post', `${TASKS_URL}/${t.id}/updates`, { status, notes }, {
+            success: 'Progress note added.',
+            onSuccess: onDone,
+        });
     };
 
-    const saveTask = (t) => {
-        const isNew = t.id === null;
-        if (isNew) {
-            setTasks((list) => [...list, { ...t, id: Date.now(), updates: [stamp(t.status, 'Task created.')] }]);
-        } else {
-            patch(t.id, (x) => ({
-                ...t,
-                updates: t.status !== x.status ? [...x.updates, stamp(t.status, `Status changed to ${statusStyles[t.status].label}.`)] : x.updates,
-            }));
-        }
-        setForm((f) => ({ ...f, open: false }));
-        toast.success(isNew ? 'Task added.' : 'Task saved.');
+    const saveTask = (payload, id, onError) => {
+        const isNew = id === null;
+        send(isNew ? 'post' : 'put', isNew ? TASKS_URL : `${TASKS_URL}/${id}`, payload, {
+            success: isNew ? 'Task added.' : 'Task saved.',
+            onSuccess: () => setForm((f) => ({ ...f, open: false })),
+            onError,
+        });
     };
 
     const confirmDelete = () => {
-        setTasks((list) => list.filter((t) => t.id !== toDelete.id));
-        toast.success('Task deleted.');
-        setToDelete(null);
+        send('delete', `${TASKS_URL}/${toDelete.id}`, null, {
+            success: 'Task deleted.',
+            onSuccess: () => setToDelete(null),
+        });
     };
 
     const openNew = () => setForm((f) => ({ open: true, task: null, key: f.key + 1 }));
@@ -702,9 +748,9 @@ export default function Tasks() {
     const stats = useMemo(() => {
         const open = tasks.filter((t) => t.status !== 'completed');
         const overdue = open.filter((t) => effStatus(t, today) === 'overdue');
-        const soon = open.filter((t) => t.due && diffDays(t.due, today) >= 0 && diffDays(t.due, today) <= 1);
+        const soon = open.filter((t) => t.due_date && diffDays(t.due_date, today) >= 0 && diffDays(t.due_date, today) <= 1);
         const checkingOpen = open.filter((t) => t.category === 'checking');
-        const papers = checkingOpen.reduce((n, t) => n + (t.total - t.checked), 0);
+        const papers = checkingOpen.reduce((n, t) => n + (t.total_items - t.checked_items), 0);
         return { open: open.length, overdue: overdue.length, soon: soon.length, checking: checkingOpen.length, papers };
     }, [tasks, today]);
 
@@ -762,6 +808,9 @@ export default function Tasks() {
                 open={form.open}
                 onOpenChange={(open) => setForm((f) => ({ ...f, open }))}
                 initial={form.task}
+                subjects={subjects}
+                sections={sections}
+                busy={busy}
                 onSave={saveTask}
             />
 
@@ -770,6 +819,8 @@ export default function Tasks() {
                     key={openTask.id}
                     task={openTask}
                     today={today}
+                    label={label}
+                    busy={busy}
                     onClose={() => setOpenId(null)}
                     onAddUpdate={addUpdate}
                     onEdit={handlers.onEdit}
@@ -787,7 +838,7 @@ export default function Tasks() {
                     </DialogHeader>
                     <DialogFooter className="gap-2 sm:gap-0">
                         <Button variant="outline" className="border-[#D8E0E8]" onClick={() => setToDelete(null)}>Keep it</Button>
-                        <Button onClick={confirmDelete} className="bg-[#C65353] text-white hover:bg-[#b04545]">Delete</Button>
+                        <Button onClick={confirmDelete} disabled={busy} className="bg-[#C65353] text-white hover:bg-[#b04545]">Delete</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

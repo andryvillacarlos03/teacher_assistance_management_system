@@ -21,10 +21,11 @@ const mainNav = [
     { label: 'Lesson Plans', href: '/lesson-plans', icon: BookOpenText },
     { label: 'Tasks', href: '/tasks', icon: ListChecks },
     { label: 'Materials', href: '/materials', icon: FolderOpen },
-    { label: 'Students', href: '/students', icon: Users },
-    { label: 'Attendance', href: '/attendance', icon: ClipboardCheck },
-    { label: 'Grades', href: '/grades', icon: GraduationCap },
+    { label: 'Students', href: '/students', icon: Users, disabled: true },
+    { label: 'Attendance', href: '/attendance', icon: ClipboardCheck, disabled: true },
+    { label: 'Grades', href: '/grades', icon: GraduationCap, disabled: true },
 ];
+
 const footerNav = [{ label: 'Settings & Backup', href: '/settings', icon: Settings }];
 
 function NavItem({ item, active }) {
@@ -32,6 +33,23 @@ function NavItem({ item, active }) {
     const base =
         'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ' +
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B85C] ';
+
+    if (item.disabled) {
+        return (
+            <span
+                aria-disabled="true"
+                title="Coming soon"
+                className="flex cursor-not-allowed select-none items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-white/35"
+            >
+                <Icon className="size-4 shrink-0" aria-hidden />
+                <span className="truncate">{item.label}</span>
+                <span className="ml-auto rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white/50">
+                    Soon
+                </span>
+            </span>
+        );
+    }
+
     const state = active
         ? 'bg-[#247A73] text-white'
         : 'text-white/80 hover:bg-white/10 hover:text-white';
