@@ -5,7 +5,11 @@ namespace App\Http\Controllers\LessonPlan;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LessonPlan\LessonPlanRequest;
 use App\Models\AcademicYear;
+use App\Models\GradingPeriod;
 use App\Models\LessonPlan;
+use App\Models\LessonPlanAssessment;
+use App\Models\LessonPlanObjective;
+use App\Models\LessonPlanProcedure;
 use App\Models\Section;
 use App\Models\Subject;
 use App\Models\TeachingResource;
@@ -18,7 +22,7 @@ use Inertia\Response;
 
 class LessonPlanController extends Controller
 {
-    private const FILTERS = ['section_id', 'subject_id', 'status', 'search', 'from', 'to'];
+    private const FILTERS = ['section_id', 'subject_id', 'grading_period_id', 'status', 'search', 'from', 'to'];
 
     public function __construct(private LessonPlanService $plans)
     {
@@ -30,17 +34,18 @@ class LessonPlanController extends Controller
         $filters = $request->only(self::FILTERS);
 
         return Inertia::render('LessonPlans/LessonPlan', [
-            'academicYear'  => $year,
-            'academicYears' => AcademicYear::orderByDesc('start_date')->get(['id', 'name', 'is_active']),
-            'plans'         => $this->plans->paginate($year?->id, $filters),
-            'filters'       => (object) $filters,
-            'stats'         => [
+            'academicYear'   => $year,
+            'academicYears'  => AcademicYear::orderByDesc('start_date')->get(['id', 'name', 'is_active']),
+            'plans'          => $this->plans->paginate($year?->id, $filters),
+            'filters'        => (object) $filters,
+            'stats'          => [
                 'total'  => LessonPlan::forYear($year?->id)->count(),
                 'drafts' => LessonPlan::forYear($year?->id)->where('status', LessonPlan::STATUS_DRAFT)->count(),
             ],
-            'statuses'      => LessonPlan::STATUSES,
-            'sections'      => $year ? $this->sectionsFor($year) : [],
-            'subjects'      => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name']),
+            'statuses'       => LessonPlan::STATUSES,
+            'sections'       => $year ? $this->sectionsFor($year) : [],
+            'gradingPeriods' => $year ? $this->gradingPeriodsFor($year) : [],
+            'subjects'       => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name']),
         ]);
     }
 
@@ -77,8 +82,15 @@ class LessonPlanController extends Controller
      */
     public function show(LessonPlan $lessonPlan): Response
     {
+        $plan = $this->plans->load($lessonPlan);
+
         return Inertia::render('LessonPlans/Show', [
-            'plan' => $this->plans->load($lessonPlan),
+            'plan'                  => $plan,
+            'plannedMinutes'        => $plan->plannedMinutes(),
+            'domainOptions'         => LessonPlanObjective::DOMAINS,
+            'stageOptions'          => LessonPlanProcedure::STAGES,
+            'assessmentTypeOptions' => LessonPlanAssessment::TYPES,
+            'formatOptions'         => LessonPlan::FORMATS,
         ]);
     }
 
@@ -102,6 +114,9 @@ class LessonPlanController extends Controller
         return redirect()->route('lesson-plans.show', $lessonPlan);
     }
 
+    /**
+     * Archives the plan (soft delete); its parts and attachments are kept.
+     */
     public function destroy(LessonPlan $lessonPlan): RedirectResponse
     {
         $this->plans->delete($lessonPlan);
@@ -139,11 +154,16 @@ class LessonPlanController extends Controller
     private function formOptions(AcademicYear $year): array
     {
         return [
-            'academicYear' => $year,
-            'statuses'     => LessonPlan::STATUSES,
-            'sections'     => $this->sectionsFor($year),
-            'subjects'     => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name']),
-            'resources'    => TeachingResource::orderBy('title')
+            'academicYear'          => $year,
+            'statuses'              => LessonPlan::STATUSES,
+            'formatOptions'         => LessonPlan::FORMATS,
+            'domainOptions'         => LessonPlanObjective::DOMAINS,
+            'stageOptions'          => LessonPlanProcedure::STAGES,
+            'assessmentTypeOptions' => LessonPlanAssessment::TYPES,
+            'sections'              => $this->sectionsFor($year),
+            'gradingPeriods'        => $this->gradingPeriodsFor($year),
+            'subjects'              => Subject::orderBy('name')->get(['id', 'grade_level_id', 'name']),
+            'resources'             => TeachingResource::orderBy('title')
                 ->get(['id', 'subject_id', 'title', 'category', 'extension']),
         ];
     }
@@ -154,6 +174,13 @@ class LessonPlanController extends Controller
             ->where('academic_year_id', $year->id)
             ->orderBy('name')
             ->get();
+    }
+
+    private function gradingPeriodsFor(AcademicYear $year)
+    {
+        return GradingPeriod::where('academic_year_id', $year->id)
+            ->orderBy('start_date')
+            ->get(['id', 'academic_year_id', 'name', 'start_date', 'end_date']);
     }
 
     private function resolveAcademicYear(Request $request): ?AcademicYear
