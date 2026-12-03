@@ -11,11 +11,14 @@ use Illuminate\Validation\ValidationException;
 
 class ScheduleService
 {
+    public const SCOPE_DAY = 'day'; // remove only the selected day's row
+    public const SCOPE_ALL = 'all'; // remove the class on every day it repeats
+
     /**
      * Full week, grouped by day number (1-7).
      */
-    public function weekly(int $academicYearId): Collection {
-        
+    public function weekly(int $academicYearId): Collection
+    {
         return Schedule::with(['section.gradeLevel', 'subject'])
             ->forYear($academicYearId)
             ->ordered()
@@ -26,8 +29,8 @@ class ScheduleService
     /**
      * Classes for a given ISO day number (defaults to today).
      */
-    public function forDay(int $academicYearId, ?int $day = null): Collection {
-
+    public function forDay(int $academicYearId, ?int $day = null): Collection
+    {
         $day ??= now()->dayOfWeekIso;
 
         return Schedule::with(['section', 'subject'])
@@ -40,8 +43,8 @@ class ScheduleService
     /**
      * Create one row per selected day, all-or-nothing.
      */
-    public function create(array $data): void {
-
+    public function create(array $data): void
+    {
         [$days, $data] = $this->split($data);
 
         $this->validateRelations($data);
@@ -56,45 +59,61 @@ class ScheduleService
 
     /**
      * Update a class together with its sibling rows (same subject, section,
-     * times and room on other days). Rows for days that stay selected are
-     * updated in place so their IDs survive; removed days are deleted and
-     * newly added days are created.
+     * times and room on other days). Days that stay selected are updated in
+     * place so their IDs survive; unselected days are deleted; newly selected
+     * days are created.
      */
-    public function update(Schedule $schedule, array $data): void {
-
+    public function update(Schedule $schedule, array $data): void
+    {
         [$days, $data] = $this->split($data);
 
         $this->validateRelations($data);
 
+        // Resolve siblings BEFORE anything is modified.
         $siblingIds = $this->siblingIds($schedule);
         $this->assertNoConflicts($data, $days, $siblingIds);
 
         DB::transaction(function () use ($siblingIds, $data, $days) {
-            $existing = Schedule::whereIn('id', $siblingIds)->get()->keyBy('day_of_week');
+            // Removal is done in the database by day_of_week. (Eloquent's
+            // Collection::except() filters by primary key, not by collection
+            // key, which is what caused days to be removed at random.)
+            Schedule::whereIn('id', $siblingIds)
+                ->whereNotIn('day_of_week', $days)
+                ->delete();
+
+            $existing = Schedule::whereIn('id', $siblingIds)
+                ->get()
+                ->keyBy('day_of_week');
 
             foreach ($days as $day) {
                 if ($existing->has($day)) {
-                    $existing[$day]->update($data);
+                    $existing->get($day)->update($data);
                 } else {
                     Schedule::create(array_merge($data, ['day_of_week' => $day]));
                 }
             }
-
-            $removed = $existing->except($days)->pluck('id');
-            if ($removed->isNotEmpty()) {
-                Schedule::whereIn('id', $removed)->delete();
-            }
         });
     }
 
-    public function delete(Schedule $schedule): void {
-        
+    /**
+     * Remove a class.
+     *  - SCOPE_DAY: only the given row (one day). Other days are untouched.
+     *  - SCOPE_ALL: the given row and all its siblings (every day).
+     * The freed time becomes vacant again.
+     */
+    public function delete(Schedule $schedule, string $scope = self::SCOPE_ALL): void
+    {
+        if ($scope === self::SCOPE_DAY) {
+            $schedule->delete();
+
+            return;
+        }
+
         Schedule::whereIn('id', $this->siblingIds($schedule))->delete();
     }
 
-
-    public function findConflict(array $data, array $ignoreIds = []): ?Schedule {
-
+    public function findConflict(array $data, array $ignoreIds = []): ?Schedule
+    {
         return Schedule::with(['section', 'subject'])
             ->forYear($data['academic_year_id'])
             ->onDay($data['day_of_week'])
@@ -103,8 +122,8 @@ class ScheduleService
             ->first();
     }
 
-    public function siblingIds(Schedule $schedule): array {
-
+    public function siblingIds(Schedule $schedule): array
+    {
         return Schedule::query()
             ->where('academic_year_id', $schedule->academic_year_id)
             ->where('section_id', $schedule->section_id)
@@ -120,9 +139,8 @@ class ScheduleService
             ->all();
     }
 
-
-    private function assertNoConflicts(array $data, array $days, array $ignoreIds = []): void {
-
+    private function assertNoConflicts(array $data, array $days, array $ignoreIds = []): void
+    {
         $messages = [];
 
         foreach ($days as $day) {

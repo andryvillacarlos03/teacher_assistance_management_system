@@ -7,8 +7,8 @@ import { Button } from '@/components/ui/button';
 import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/AppLayout';
 
 /* Theme: Navy #17324D | Teal #247A73 | Mint #E8F3F1 | Border #D8E0E8 | Gray #607184 | Danger #C65353 */
@@ -33,21 +33,29 @@ const PALETTE = [
     { bg: '#EEF0F2', fg: '#2F3B47', border: '#607184' },
 ];
 
+const pad = (n) => String(n).padStart(2, '0');
+
 const toMin = (t) => {
     const [h, m] = t.split(':').map(Number);
     return h * 60 + m;
 };
-// Still used for the hour labels on the left side of the week grid.
-const fmt = (t) => {
+
+/** "13:30" or "13:30:00" -> "1:30 PM" */
+const fmtTime = (t) => {
+    if (!t) return '';
     const [h, m] = t.split(':').map(Number);
-    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+    return `${h % 12 || 12}:${pad(m)} ${h >= 12 ? 'PM' : 'AM'}`;
 };
+
 const sectionLabel = (s) => (s?.grade_level ? `${s.grade_level.name} – ${s.name}` : s?.name ?? '');
 
 /**
  * The database stores one row per day. The UI shows one "class" that repeats
  * on several days, so rows with the same subject, section, times and room are grouped.
- * start_short / end_short come from the backend (start_time_short / end_time_short).
+ *
+ * Each group keeps `rows` ({ dayNumber: rowId }) so the UI always knows which
+ * database row belongs to which day. `id` is the lowest row id, used as the
+ * stable representative row when editing or removing the whole class.
  */
 function groupEntries(rows) {
     const map = new Map();
@@ -58,27 +66,78 @@ function groupEntries(rows) {
         const key = [r.subject_id, r.section_id, start, end, room].join('|');
         if (!map.has(key)) {
             map.set(key, {
-                key, ids: [], days: [], start, end, room,
-                start_short: r.start_time_short ?? start,
-                end_short: r.end_time_short ?? end,
+                key, rows: {}, start, end, room,
                 subject_id: r.subject_id, section_id: r.section_id,
                 subject: r.subject, section: r.section,
             });
         }
-        const g = map.get(key);
-        g.ids.push(r.id);
-        g.days.push(r.day_of_week);
+        map.get(key).rows[r.day_of_week] = r.id;
     }
-    return [...map.values()].map((g) => ({ ...g, days: g.days.sort((a, b) => a - b) }));
+    return [...map.values()].map((g) => ({
+        ...g,
+        days: Object.keys(g.rows).map(Number).sort((a, b) => a - b),
+        id: Math.min(...Object.values(g.rows)),
+    }));
 }
 
 const selectCls =
     'h-9 w-full rounded-md border border-[#D8E0E8] bg-white px-3 text-sm text-[#17324D] ' +
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73] disabled:cursor-not-allowed disabled:opacity-60';
 
+/* ---------- 12-hour time input (hour : minute AM/PM) ---------- */
+
+const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 1));
+const MINUTES = Array.from({ length: 12 }, (_, i) => pad(i * 5));
+
+// "13:30" -> { h: '1', m: '30', p: 'PM' }
+const parseTime = (value) => {
+    if (!value) return { h: '', m: '', p: '' };
+    const [H, M] = value.split(':').map(Number);
+    return { h: String(H % 12 || 12), m: pad(M), p: H >= 12 ? 'PM' : 'AM' };
+};
+
+// ('1', '30', 'PM') -> "13:30" (what the backend expects)
+const to24 = (h, m, p) => `${pad((Number(h) % 12) + (p === 'PM' ? 12 : 0))}:${m}`;
+
+function TimeField({ legend, value, onChange }) {
+    const [t, setT] = useState(() => parseTime(value));
+
+    const update = (patch) => {
+        const next = { ...t, ...patch };
+        setT(next);
+        // Only report a value when hour, minute, and AM/PM are all chosen.
+        onChange(next.h && next.m && next.p ? to24(next.h, next.m, next.p) : '');
+    };
+
+    // Keep an existing off-step minute (e.g. 07:07) selectable.
+    const minutes = t.m && !MINUTES.includes(t.m) ? [...MINUTES, t.m].sort() : MINUTES;
+    const cls = `${selectCls} px-2`;
+
+    return (
+        <fieldset className="space-y-1.5">
+            <legend className="text-sm font-medium">{legend}</legend>
+            <div className="grid grid-cols-[1fr_1fr_1.1fr] gap-1.5">
+                <select aria-label={`${legend} hour`} className={cls} value={t.h} onChange={(e) => update({ h: e.target.value })}>
+                    <option value="">Hr</option>
+                    {HOURS.map((h) => <option key={h} value={h}>{h}</option>)}
+                </select>
+                <select aria-label={`${legend} minute`} className={cls} value={t.m} onChange={(e) => update({ m: e.target.value })}>
+                    <option value="">Min</option>
+                    {minutes.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <select aria-label={`${legend} AM or PM`} className={cls} value={t.p} onChange={(e) => update({ p: e.target.value })}>
+                    <option value="">--</option>
+                    <option value="AM">AM</option>
+                    <option value="PM">PM</option>
+                </select>
+            </div>
+        </fieldset>
+    );
+}
+
 /* ---------- add / edit dialog ---------- */
 
-function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, sections, subjects }) {
+function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, sections, subjects, onRemove }) {
     const form = useForm({
         academic_year_id: academicYear.id,
         section_id: initial ? String(initial.section_id) : '',
@@ -114,7 +173,8 @@ function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, secti
                 toast.success(initial ? 'Class updated.' : 'Class added to your timetable.');
             },
         };
-        if (initial) form.put(`/schedule/${initial.ids[0]}`, options);
+        // Any sibling row works: the backend resolves the whole group from it.
+        if (initial) form.put(`/schedule/${initial.id}`, options);
         else form.post('/schedule', options);
     };
 
@@ -179,20 +239,15 @@ function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, secti
                         {dayError && <p className="text-sm text-[#C65353]">{dayError}</p>}
                     </fieldset>
 
-                    <div className="grid gap-4 sm:grid-cols-3">
-                        <div className="space-y-1.5">
-                            <Label htmlFor="start">Start</Label>
-                            <Input id="start" type="time" step="300" value={data.start_time} onChange={(e) => setData('start_time', e.target.value)} />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="end">End</Label>
-                            <Input id="end" type="time" step="300" value={data.end_time} onChange={(e) => setData('end_time', e.target.value)} />
-                        </div>
-                        <div className="space-y-1.5">
-                            <Label htmlFor="room">Room</Label>
-                            <Input id="room" placeholder="Room 12" value={data.room} onChange={(e) => setData('room', e.target.value)} />
-                            {errors.room && <p className="text-sm text-[#C65353]">{errors.room}</p>}
-                        </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <TimeField legend="Start time" value={data.start_time} onChange={(v) => setData('start_time', v)} />
+                        <TimeField legend="End time" value={data.end_time} onChange={(v) => setData('end_time', v)} />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="room">Room</Label>
+                        <Input id="room" placeholder="Room 12" value={data.room} onChange={(e) => setData('room', e.target.value)} />
+                        {errors.room && <p className="text-sm text-[#C65353]">{errors.room}</p>}
                     </div>
 
                     {/* Conflict messages from the server arrive on start_time */}
@@ -203,11 +258,20 @@ function ClassDialog({ open, onOpenChange, initial, academicYear, dayList, secti
                     )}
                     {errors.end_time && <p className="text-sm text-[#C65353]">{errors.end_time}</p>}
 
-                    <DialogFooter className="gap-2 sm:gap-0">
-                        <Button type="button" variant="outline" className="border-[#D8E0E8]" onClick={() => onOpenChange(false)}>Cancel</Button>
-                        <Button type="submit" disabled={processing} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
-                            {processing ? 'Saving…' : initial ? 'Save changes' : 'Add class'}
-                        </Button>
+                    <DialogFooter className="gap-2 sm:justify-between sm:gap-0">
+                        {initial ? (
+                            <Button type="button" variant="ghost" onClick={onRemove} className="text-[#C65353] hover:bg-[#F9E6E6]">
+                                <Trash2 className="mr-2 size-4" aria-hidden />Remove
+                            </Button>
+                        ) : (
+                            <span />
+                        )}
+                        <div className="flex gap-2">
+                            <Button type="button" variant="outline" className="border-[#D8E0E8]" onClick={() => onOpenChange(false)}>Cancel</Button>
+                            <Button type="submit" disabled={processing} className="bg-[#247A73] text-white hover:bg-[#1d6560]">
+                                {processing ? 'Saving…' : initial ? 'Save changes' : 'Add class'}
+                            </Button>
+                        </div>
                     </DialogFooter>
                 </form>
             </DialogContent>
@@ -241,7 +305,7 @@ function WeekGrid({ entries, dayList, colors, todayN, range, onSelect }) {
                     <div className="relative" style={{ height: totalH }}>
                         {hours.map((h, i) => (
                             <span key={h} className="absolute right-2 text-xs text-[#607184]" style={{ top: i * HOUR_PX + 3 }}>
-                                {fmt(`${String(h).padStart(2, '0')}:00`)}
+                                {fmtTime(`${pad(h)}:00`)}
                             </span>
                         ))}
                     </div>
@@ -265,14 +329,17 @@ function WeekGrid({ entries, dayList, colors, todayN, range, onSelect }) {
                                         <button
                                             key={e.key}
                                             type="button"
-                                            onClick={() => onSelect(e)}
-                                            aria-label={`${e.subject.name}, ${sectionLabel(e.section)}, ${e.start_short} to ${e.end_short}. Edit`}
+                                            // Pass the clicked day so "Remove" can offer "this day only".
+                                            onClick={() => onSelect(e, d.n)}
+                                            aria-label={`${e.subject.name}, ${sectionLabel(e.section)}, ${fmtTime(e.start)} to ${fmtTime(e.end)}. Edit`}
                                             className="absolute inset-x-1 overflow-hidden rounded-md px-2 py-1 text-left text-xs shadow-sm hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#247A73]"
                                             style={{ top, height, backgroundColor: c.bg, color: c.fg, borderLeft: `4px solid ${c.border}` }}
                                         >
                                             <span className="block truncate text-sm font-semibold leading-tight">{e.subject.name}</span>
                                             <span className="block truncate">{sectionLabel(e.section)}{e.room ? ` · ${e.room}` : ''}</span>
-                                            {height > 40 && <span className="block truncate font-medium opacity-80">{e.start_short} – {e.end_short}</span>}
+                                            {height > 40 && (
+                                                <span className="block truncate font-medium opacity-80">{fmtTime(e.start)} – {fmtTime(e.end)}</span>
+                                            )}
                                         </button>
                                     );
                                 })}
@@ -313,8 +380,8 @@ function DayList({ entries, day, colors, dayShort, onEdit, onDelete, onAdd }) {
                         style={{ borderLeft: `4px solid ${c.border}` }}
                     >
                         <div className="w-28 shrink-0 text-sm">
-                            <p className="font-medium text-[#17324D]">{e.start_short}</p>
-                            <p className="text-xs text-[#607184]">to {e.end_short}</p>
+                            <p className="font-medium text-[#17324D]">{fmtTime(e.start)}</p>
+                            <p className="text-xs text-[#607184]">to {fmtTime(e.end)}</p>
                         </div>
                         <div className="min-w-0 flex-1">
                             <p className="truncate font-medium text-[#17324D]">{e.subject.name}</p>
@@ -326,7 +393,7 @@ function DayList({ entries, day, colors, dayShort, onEdit, onDelete, onAdd }) {
                             <Button variant="ghost" size="icon" aria-label={`Edit ${e.subject.name}`} onClick={() => onEdit(e)} className="text-[#607184] hover:bg-[#E8F3F1]">
                                 <Pencil className="size-4" />
                             </Button>
-                            <Button variant="ghost" size="icon" aria-label={`Delete ${e.subject.name}`} onClick={() => onDelete(e)} className="text-[#C65353] hover:bg-[#F9E6E6]">
+                            <Button variant="ghost" size="icon" aria-label={`Remove ${e.subject.name}`} onClick={() => onDelete(e)} className="text-[#C65353] hover:bg-[#F9E6E6]">
                                 <Trash2 className="size-4" />
                             </Button>
                         </div>
@@ -354,6 +421,7 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
         [days, entries],
     );
     const dayShort = (n) => dayList.find((d) => d.n === n)?.short ?? '';
+    const dayLong = (n) => days[n] ?? '';
 
     const colors = useMemo(() => {
         const sorted = [...subjects].sort((a, b) => a.id - b.id);
@@ -378,7 +446,9 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
     const [view, setView] = useState('week');
     const [dayN, setDayN] = useState(dayList.some((d) => d.n === todayN) ? todayN : dayList[0]?.n ?? 1);
     const [sectionFilter, setSectionFilter] = useState('all');
-    const [dialog, setDialog] = useState({ open: false, entry: null, key: 0 });
+    // `day` remembers which day the user clicked, so removal can target that day only.
+    const [dialog, setDialog] = useState({ open: false, entry: null, day: null, key: 0 });
+    // { entry, day } while the remove confirmation is open.
     const [toDelete, setToDelete] = useState(null);
     const [deleting, setDeleting] = useState(false);
 
@@ -399,25 +469,43 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
         return { sessions, hours: (minutes / 60).toFixed(1) };
     }, [visible]);
 
-    const openDialog = (entry = null) => setDialog((d) => ({ open: true, entry, key: d.key + 1 }));
+    const openDialog = (entry = null, day = null) =>
+        setDialog((d) => ({ open: true, entry, day, key: d.key + 1 }));
 
     const changeYear = (id) =>
         router.get('/schedule', { academic_year_id: id }, { preserveScroll: true, preserveState: false });
 
-    const confirmDelete = () => {
+    // From inside the edit dialog: close it, then ask what to remove.
+    const removeFromDialog = () => {
+        setToDelete({ entry: dialog.entry, day: dialog.day });
+        setDialog((d) => ({ ...d, open: false }));
+    };
+
+    const confirmDelete = (scope) => {
+        const { entry, day } = toDelete;
+        // 'day' targets that day's own row; 'all' can use any row of the class.
+        const rowId = scope === 'day' ? entry.rows[day] : entry.id;
+        if (!rowId) return;
+
         setDeleting(true);
-        router.delete(`/schedule/${toDelete.ids[0]}`, {
+        router.delete(`/schedule/${rowId}`, {
+            data: { scope },
             preserveScroll: true,
             onSuccess: () => {
-                toast.success('Class removed.');
+                toast.success(scope === 'day' ? `Removed from ${dayLong(day)}.` : 'Class removed from all days.');
                 setToDelete(null);
             },
+            onError: () => toast.error('Could not remove the class. Please try again.'),
             onFinish: () => setDeleting(false),
         });
     };
 
     const day = dayList.find((d) => d.n === dayN) ?? dayList[0];
     const canEdit = !!academicYear;
+
+    // A class that repeats on only one day needs just one Remove button.
+    const deleteMulti =
+        !!toDelete && toDelete.entry.days.length > 1 && !!toDelete.day && toDelete.entry.days.includes(toDelete.day);
 
     return (
         <AppLayout
@@ -524,7 +612,7 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
                         <div className={view === 'week' ? '' : 'hidden print:block'}>
                             <WeekGrid entries={visible} dayList={dayList} colors={colors} todayN={todayN} range={range} onSelect={openDialog} />
                             <p className="mt-2 text-xs text-[#607184] print:hidden">
-                                Tip: select a class in the grid to edit it. The visible hours can be changed in Settings &gt; Profile &amp; preferences.
+                                Tip: select a class in the grid to edit or remove it. The visible hours can be changed in Settings &gt; Profile &amp; preferences.
                             </p>
                         </div>
 
@@ -546,7 +634,15 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
                                 ))}
                             </div>
                             {day && (
-                                <DayList entries={visible} day={day} colors={colors} dayShort={dayShort} onEdit={openDialog} onDelete={setToDelete} onAdd={() => openDialog()} />
+                                <DayList
+                                    entries={visible}
+                                    day={day}
+                                    colors={colors}
+                                    dayShort={dayShort}
+                                    onEdit={(e) => openDialog(e, day.n)}
+                                    onDelete={(e) => setToDelete({ entry: e, day: day.n })}
+                                    onAdd={() => openDialog()}
+                                />
                             )}
                         </div>
                     </div>
@@ -561,22 +657,43 @@ export default function Schedule({ academicYear, academicYears, days, schedules,
                         dayList={dayList}
                         sections={sections}
                         subjects={subjects}
+                        onRemove={removeFromDialog}
                     />
 
-                    {/* Delete confirmation */}
+                    {/* Remove confirmation */}
                     <Dialog open={!!toDelete} onOpenChange={(o) => !o && setToDelete(null)}>
                         <DialogContent className="border-[#D8E0E8] bg-white text-[#17324D] sm:max-w-md">
                             <DialogHeader>
                                 <DialogTitle>Remove this class?</DialogTitle>
                                 <DialogDescription className="text-[#607184]">
-                                    {toDelete && `${toDelete.subject.name} · ${sectionLabel(toDelete.section)} (${toDelete.days.map(dayShort).join(', ')}) will be removed from every day it repeats.`}
+                                    {toDelete && (
+                                        deleteMulti
+                                            ? `${toDelete.entry.subject.name} · ${sectionLabel(toDelete.entry.section)}, ${fmtTime(toDelete.entry.start)} – ${fmtTime(toDelete.entry.end)}, repeats on ${toDelete.entry.days.map(dayShort).join(', ')}. Remove it from ${dayLong(toDelete.day)} only, or from every day? The freed time becomes vacant.`
+                                            : `${toDelete.entry.subject.name} · ${sectionLabel(toDelete.entry.section)}, ${fmtTime(toDelete.entry.start)} – ${fmtTime(toDelete.entry.end)} (${toDelete.entry.days.map(dayShort).join(', ')}) will be removed from your timetable. The freed time becomes vacant.`
+                                    )}
                                 </DialogDescription>
                             </DialogHeader>
-                            <DialogFooter className="gap-2 sm:gap-0">
+                            <DialogFooter className="gap-2 sm:gap-2">
                                 <Button variant="outline" className="border-[#D8E0E8]" onClick={() => setToDelete(null)}>Keep it</Button>
-                                <Button onClick={confirmDelete} disabled={deleting} className="bg-[#C65353] text-white hover:bg-[#b04545]">
-                                    {deleting ? 'Removing…' : 'Remove'}
-                                </Button>
+                                {deleteMulti ? (
+                                    <>
+                                        <Button
+                                            variant="outline"
+                                            disabled={deleting}
+                                            onClick={() => confirmDelete('day')}
+                                            className="border-[#C65353] text-[#C65353] hover:bg-[#F9E6E6]"
+                                        >
+                                            {deleting ? 'Removing…' : `${dayLong(toDelete.day)} only`}
+                                        </Button>
+                                        <Button disabled={deleting} onClick={() => confirmDelete('all')} className="bg-[#C65353] text-white hover:bg-[#b04545]">
+                                            {deleting ? 'Removing…' : 'All days'}
+                                        </Button>
+                                    </>
+                                ) : (
+                                    <Button disabled={deleting} onClick={() => confirmDelete('all')} className="bg-[#C65353] text-white hover:bg-[#b04545]">
+                                        {deleting ? 'Removing…' : 'Remove'}
+                                    </Button>
+                                )}
                             </DialogFooter>
                         </DialogContent>
                     </Dialog>

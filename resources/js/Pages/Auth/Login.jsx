@@ -25,9 +25,9 @@ export default function Login() {
 
             <form onSubmit={submit} className="space-y-4" noValidate>
                 <div className="space-y-2">
-                    <Label htmlFor="email">Email</Label>
+                    <Label htmlFor="email">User Name</Label>
                     <Input
-                        id="email" type="email" autoComplete="username" autoFocus
+                        id="email" type="text" autoComplete="username" autoFocus
                         value={data.email} onChange={(e) => setData('email', e.target.value)}
                         aria-invalid={!!errors.email}
                     />

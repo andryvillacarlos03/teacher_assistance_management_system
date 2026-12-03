@@ -54,13 +54,15 @@ function DropdownMenuGroup({
   return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />
 }
 
+// Plain div (not MenuPrimitive.GroupLabel) so it works with or without a
+// surrounding DropdownMenuGroup and never throws "MenuGroupContext is missing".
 function DropdownMenuLabel({
   className,
   inset,
   ...props
 }) {
   return (
-    <MenuPrimitive.GroupLabel
+    <div
       data-slot="dropdown-menu-label"
       data-inset={inset}
       className={cn(

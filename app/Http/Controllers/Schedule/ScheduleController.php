@@ -12,18 +12,19 @@ use App\Services\PreferenceService;
 use App\Services\ScheduleService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
-class ScheduleController extends Controller {
-
+class ScheduleController extends Controller
+{
     public function __construct(
         private ScheduleService $schedules,
         private PreferenceService $preferences,
     ) {}
 
-    public function index(Request $request): Response {
-
+    public function index(Request $request): Response
+    {
         $year = $this->resolveAcademicYear($request);
 
         return Inertia::render('Schedule', [
@@ -42,29 +43,38 @@ class ScheduleController extends Controller {
         ]);
     }
 
-    public function store(ScheduleRequest $request): RedirectResponse {
-
+    public function store(ScheduleRequest $request): RedirectResponse
+    {
         $this->schedules->create($request->validated());
 
         return back();
     }
 
-    public function update(ScheduleRequest $request, Schedule $schedule): RedirectResponse {
-
+    public function update(ScheduleRequest $request, Schedule $schedule): RedirectResponse
+    {
         $this->schedules->update($schedule, $request->validated());
 
         return back();
     }
 
-    public function destroy(Schedule $schedule): RedirectResponse {
+    /**
+     * DELETE /schedule/{schedule}?scope=day|all
+     *  day = remove only this row (one day of the week)
+     *  all = remove the class on every day it repeats (default)
+     */
+    public function destroy(Request $request, Schedule $schedule): RedirectResponse
+    {
+        $data = $request->validate([
+            'scope' => ['nullable', Rule::in([ScheduleService::SCOPE_DAY, ScheduleService::SCOPE_ALL])],
+        ]);
 
-        $this->schedules->delete($schedule);
+        $this->schedules->delete($schedule, $data['scope'] ?? ScheduleService::SCOPE_ALL);
 
         return back();
     }
 
-    private function resolveAcademicYear(Request $request): ?AcademicYear {
-
+    private function resolveAcademicYear(Request $request): ?AcademicYear
+    {
         if ($request->filled('academic_year_id')) {
             return AcademicYear::find($request->integer('academic_year_id'));
         }

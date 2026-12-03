@@ -212,7 +212,7 @@ function GeneralTab({ profile, preferences }) {
         const d = profileForm.data;
         const errs = {};
         if (!d.name.trim()) errs.name = 'Enter your name.';
-        if (!isEmail(d.email)) errs.email = 'Enter a valid email address.';
+        if (!d.email.trim()) errs.email = 'Enter your email or login name.';
         if (d.password) {
             if (!d.current_password) errs.current_password = 'Enter your current password to set a new one.';
             if (d.password.length < 8) errs.password = 'Use at least 8 characters.';
@@ -269,7 +269,7 @@ function GeneralTab({ profile, preferences }) {
                                 <Input id="p-name" value={profileForm.data.name} onChange={(e) => setP('name', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('name')} />
                             </Field>
                             <Field id="p-email" label="Email (used to sign in)" error={pErr('email')}>
-                                <Input id="p-email" type="email" value={profileForm.data.email} onChange={(e) => setP('email', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('email')} />
+                                <Input id="p-email" type="text" value={profileForm.data.email} onChange={(e) => setP('email', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('email')} />
                             </Field>
                         </div>
 

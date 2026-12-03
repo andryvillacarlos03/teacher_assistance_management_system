@@ -3,15 +3,9 @@ import {
     BookOpenText, CalendarDays, ChevronDown, ClipboardCheck, FolderOpen,
     GraduationCap, LayoutDashboard, ListChecks, LogOut, Menu, Settings, User, Users,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
-import {
-    DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-    DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 
@@ -91,6 +85,97 @@ function SidebarBody({ isActive }) {
     );
 }
 
+function UserMenu({ user, initials }) {
+    const [open, setOpen] = useState(false);
+    const rootRef = useRef(null);
+    const triggerRef = useRef(null);
+
+    useEffect(() => {
+        if (!open) return;
+
+        const onPointerDown = (e) => {
+            if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+        };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setOpen(false);
+                triggerRef.current?.focus();
+            }
+        };
+
+        document.addEventListener('pointerdown', onPointerDown);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('pointerdown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [open]);
+
+    const itemClass =
+        'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors ' +
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B85C]';
+
+    return (
+        <div ref={rootRef} className="relative">
+            <button
+                ref={triggerRef}
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[#17324D] transition-colors hover:bg-[#E8F3F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B85C]"
+            >
+                <span
+                    aria-hidden
+                    className="flex size-7 items-center justify-center rounded-full bg-[#E8F3F1] text-xs font-semibold text-[#247A73]"
+                >
+                    {initials}
+                </span>
+                <span className="hidden text-sm sm:inline">{user?.name}</span>
+                <ChevronDown
+                    className={'size-4 text-[#607184] transition-transform ' + (open ? 'rotate-180' : '')}
+                    aria-hidden
+                />
+            </button>
+
+            {open && (
+                <div
+                    role="menu"
+                    className="absolute right-0 top-full z-[60] mt-1 w-56 rounded-lg border border-[#D8E0E8] bg-white p-1 text-[#17324D] shadow-md"
+                >
+                    <div className="px-2 py-2">
+                        <p className="truncate text-sm font-medium">{user?.name}</p>
+                        <p className="truncate text-xs text-[#607184]">{user?.email}</p>
+                    </div>
+
+                    <div role="separator" className="-mx-1 my-1 h-px bg-[#D8E0E8]" />
+
+                    <Link
+                        href="/settings"
+                        role="menuitem"
+                        onClick={() => setOpen(false)}
+                        className={itemClass + ' hover:bg-[#E8F3F1]'}
+                    >
+                        <User className="size-4" aria-hidden /> Profile
+                    </Link>
+
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                            setOpen(false);
+                            router.post('/logout');
+                        }}
+                        className={itemClass + ' text-[#C65353] hover:bg-[#C65353]/10'}
+                    >
+                        <LogOut className="size-4" aria-hidden /> Log out
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+}
+
 /** Props: title, description (optional), actions (optional node), children */
 export default function AppLayout({ title, description, actions, children }) {
     const { url, props } = usePage();
@@ -139,54 +224,19 @@ export default function AppLayout({ title, description, actions, children }) {
             <div className="lg:pl-56">
                 {/* Top bar */}
                 <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-[#D8E0E8] bg-white px-4 sm:px-5">
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-[#607184] hover:bg-[#E8F3F1] lg:hidden"
+                    <button
+                        type="button"
                         onClick={() => setOpen(true)}
                         aria-label="Open navigation"
+                        className="flex size-9 items-center justify-center rounded-md text-[#607184] transition-colors hover:bg-[#E8F3F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E6B85C] lg:hidden"
                     >
-                        <Menu className="size-5" />
-                    </Button>
+                        <Menu className="size-5" aria-hidden />
+                    </button>
 
                     <p className="text-sm text-[#607184]">{today}</p>
 
                     <div className="ml-auto">
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" className="gap-2 px-2 text-[#17324D] hover:bg-[#E8F3F1]">
-                                    <Avatar className="size-7">
-                                        <AvatarFallback className="bg-[#E8F3F1] text-xs font-semibold text-[#247A73]">
-                                            {initials}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <span className="hidden text-sm sm:inline">{user?.name}</span>
-                                    <ChevronDown className="size-4 text-[#607184]" aria-hidden />
-                                </Button>
-                            </DropdownMenuTrigger>
-
-                            <DropdownMenuContent
-                                align="end"
-                                className="w-56 border-[#D8E0E8] bg-white text-[#17324D]"
-                            >
-                                <DropdownMenuLabel className="font-normal">
-                                    <p className="text-sm font-medium">{user?.name}</p>
-                                    <p className="truncate text-xs text-[#607184]">{user?.email}</p>
-                                </DropdownMenuLabel>
-                                <DropdownMenuSeparator className="bg-[#D8E0E8]" />
-                                <DropdownMenuItem asChild className="focus:bg-[#E8F3F1]">
-                                    <Link href="/profile">
-                                        <User className="mr-2 size-4" /> Profile
-                                    </Link>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    onSelect={() => router.post('/logout')}
-                                    className="text-[#C65353] focus:bg-[#C65353]/10 focus:text-[#C65353]"
-                                >
-                                    <LogOut className="mr-2 size-4" /> Log out
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                        <UserMenu user={user} initials={initials} />
                     </div>
                 </header>
 

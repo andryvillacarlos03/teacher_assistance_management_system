@@ -7,8 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class LessonPlanObjective extends Model
-{
+class LessonPlanObjective extends Model {
     use HasFactory;
 
     public const DOMAIN_COGNITIVE = 'cognitive';
@@ -41,8 +40,8 @@ class LessonPlanObjective extends Model
         'sort_order'         => 0,
     ];
 
-    public function lessonPlan(): BelongsTo
-    {
+    public function lessonPlan(): BelongsTo {
+
         return $this->belongsTo(LessonPlan::class);
     }
 
