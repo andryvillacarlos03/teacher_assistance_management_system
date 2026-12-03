@@ -1,11 +1,11 @@
 import { GraduationCap } from 'lucide-react';
 import { Toaster } from 'sonner';
-
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
-/** Props: title, description (optional), children */
 export default function GuestLayout({ title, description, children }) {
     return (
+
+    
         <div className="flex min-h-screen flex-col items-center justify-center bg-background px-4 py-10">
             <div className="mb-6 flex items-center gap-3">
                 <div className="flex size-11 items-center justify-center rounded-lg bg-primary text-primary-foreground">

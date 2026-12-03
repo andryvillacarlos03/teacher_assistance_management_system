@@ -19,19 +19,23 @@ class UpdateProfileRequest extends FormRequest
      * leave `password` empty to keep the current one. When a new password
      * is entered, the current password must be confirmed first.
      */
-    public function rules(): array
-    {
-        return [
-            'name'  => ['required', 'string', 'max:255'],
-            'email' => [
-                'required', 'string', 'lowercase', 'max:255',
-                Rule::unique(User::class)->ignore($this->user()->id),
-            ],
+public function rules(): array
+{
+    return [
+        'name'  => ['required', 'string', 'max:255'],
+        'email' => [
+            'required', 'string', 'lowercase', 'max:255',
+            Rule::unique(User::class)->ignore($this->user()->id),
+        ],
+        'recovery_email' => [
+            'nullable', 'email', 'lowercase', 'max:255',
+            Rule::unique(User::class, 'recovery_email')->ignore($this->user()->id),
+        ],
 
-            'current_password' => ['nullable', 'required_with:password', 'current_password'],
-            'password'         => ['nullable', 'confirmed', Password::defaults()],
-        ];
-    }
+        'current_password' => ['nullable', 'required_with:password', 'current_password'],
+        'password'         => ['nullable', 'confirmed', Password::defaults()],
+    ];
+}
 
     public function messages(): array
     {

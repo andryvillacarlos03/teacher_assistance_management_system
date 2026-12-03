@@ -1,93 +1,82 @@
-import InputError from '@/Components/InputError';
-import InputLabel from '@/Components/InputLabel';
-import PrimaryButton from '@/Components/PrimaryButton';
-import TextInput from '@/Components/TextInput';
-import GuestLayout from '@/Layouts/GuestLayout';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
+import { Loader2 } from 'lucide-react';
 
-export default function ResetPassword({ token, email }) {
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import GuestLayout from '@/layouts/GuestLayout';
+
+export default function ResetPassword({ email = '' }) {
     const { data, setData, post, processing, errors, reset } = useForm({
-        token: token,
-        email: email,
+        email,
+        code: '',
         password: '',
         password_confirmation: '',
     });
 
     const submit = (e) => {
         e.preventDefault();
-
-        post(route('password.store'), {
+        post('/reset-password', {
             onFinish: () => reset('password', 'password_confirmation'),
         });
     };
 
     return (
-        <GuestLayout>
-            <Head title="Reset Password" />
+        <GuestLayout title="Enter your code" description="If the email belongs to an account, a 6-digit code was sent. It expires in 10 minutes.">
+            <Head title="Reset password" />
 
-            <form onSubmit={submit}>
-                <div>
-                    <InputLabel htmlFor="email" value="Email" />
-
-                    <TextInput
-                        id="email"
-                        type="email"
-                        name="email"
-                        value={data.email}
-                        className="mt-1 block w-full"
-                        autoComplete="username"
-                        onChange={(e) => setData('email', e.target.value)}
+            <form onSubmit={submit} className="space-y-4" noValidate>
+                <div className="space-y-2">
+                    <Label htmlFor="email">Email</Label>
+                    <Input
+                        id="email" type="text" autoComplete="email"
+                        value={data.email} onChange={(e) => setData('email', e.target.value)}
+                        aria-invalid={!!errors.email}
                     />
-
-                    <InputError message={errors.email} className="mt-2" />
+                    {errors.email && <p className="text-sm text-destructive">{errors.email}</p>}
                 </div>
 
-                <div className="mt-4">
-                    <InputLabel htmlFor="password" value="Password" />
-
-                    <TextInput
-                        id="password"
-                        type="password"
-                        name="password"
-                        value={data.password}
-                        className="mt-1 block w-full"
-                        autoComplete="new-password"
-                        isFocused={true}
-                        onChange={(e) => setData('password', e.target.value)}
+                <div className="space-y-2">
+                    <Label htmlFor="code">6-digit code</Label>
+                    <Input
+                        id="code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus
+                        className="tracking-[0.5em] text-center text-lg"
+                        value={data.code}
+                        onChange={(e) => setData('code', e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        aria-invalid={!!errors.code}
                     />
-
-                    <InputError message={errors.password} className="mt-2" />
+                    {errors.code && <p className="text-sm text-destructive">{errors.code}</p>}
                 </div>
 
-                <div className="mt-4">
-                    <InputLabel
-                        htmlFor="password_confirmation"
-                        value="Confirm Password"
+                <div className="space-y-2">
+                    <Label htmlFor="password">New password</Label>
+                    <Input
+                        id="password" type="password" autoComplete="new-password"
+                        value={data.password} onChange={(e) => setData('password', e.target.value)}
+                        aria-invalid={!!errors.password}
                     />
+                    {errors.password && <p className="text-sm text-destructive">{errors.password}</p>}
+                </div>
 
-                    <TextInput
-                        type="password"
-                        id="password_confirmation"
-                        name="password_confirmation"
+                <div className="space-y-2">
+                    <Label htmlFor="password_confirmation">Confirm new password</Label>
+                    <Input
+                        id="password_confirmation" type="password" autoComplete="new-password"
                         value={data.password_confirmation}
-                        className="mt-1 block w-full"
-                        autoComplete="new-password"
-                        onChange={(e) =>
-                            setData('password_confirmation', e.target.value)
-                        }
-                    />
-
-                    <InputError
-                        message={errors.password_confirmation}
-                        className="mt-2"
+                        onChange={(e) => setData('password_confirmation', e.target.value)}
                     />
                 </div>
 
-                <div className="mt-4 flex items-center justify-end">
-                    <PrimaryButton className="ms-4" disabled={processing}>
-                        Reset Password
-                    </PrimaryButton>
-                </div>
+                <Button type="submit" className="w-full" disabled={processing}>
+                    {processing && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}
+                    Reset password
+                </Button>
+
+                <p className="text-center text-sm">
+                    <Link href="/forgot-password" className="text-primary hover:underline">Send a new code</Link>
+                    {' · '}
+                    <Link href="/login" className="text-primary hover:underline">Back to log in</Link>
+                </p>
             </form>
         </GuestLayout>
     );

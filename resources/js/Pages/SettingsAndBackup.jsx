@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle, ArrowRight, Check, Database, Download, FolderOpen, HardDrive, Loader2,
     Lock, Pencil, Plus, RotateCcw, ShieldCheck, Trash2, Upload,
@@ -43,6 +43,8 @@ const formatStamp = (iso) => new Date(iso).toLocaleString(undefined, { month: 's
 const daysSince = (iso) => Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
 const formatBytes = (n) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
 const ago = (iso) => { const d = daysSince(iso); return d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
+const firstError = (errs, fallback) => Object.values(errs ?? {})[0] ?? fallback;
+const NOUN = { year: 'School year', period: 'Grading period', level: 'Grade level', section: 'Section', subject: 'Subject' };
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
 const selectCls =
@@ -199,6 +201,7 @@ function GeneralTab({ profile, preferences }) {
     const profileForm = useForm({
         name: profile.name,
         email: profile.email,
+        recovery_email: profile.recovery_email ?? '',
         current_password: '',
         password: '',
         password_confirmation: '',
@@ -213,6 +216,7 @@ function GeneralTab({ profile, preferences }) {
         const errs = {};
         if (!d.name.trim()) errs.name = 'Enter your name.';
         if (!d.email.trim()) errs.email = 'Enter your email or login name.';
+        if (d.recovery_email.trim() && !isEmail(d.recovery_email.trim())) errs.recovery_email = 'Enter a valid email address.';
         if (d.password) {
             if (!d.current_password) errs.current_password = 'Enter your current password to set a new one.';
             if (d.password.length < 8) errs.password = 'Use at least 8 characters.';
@@ -222,10 +226,18 @@ function GeneralTab({ profile, preferences }) {
         if (Object.keys(errs).length) return;
 
         profileForm.clearErrors();
-        // The success toast comes from the server flash message.
+        // An empty recovery email is sent as null so the server clears it.
+        profileForm.transform((data) => ({
+            ...data,
+            recovery_email: data.recovery_email.trim() || null,
+        }));
         profileForm.patch(R.profile, {
             preserveScroll: true,
-            onSuccess: () => profileForm.reset('current_password', 'password', 'password_confirmation'),
+            onSuccess: () => {
+                toast.success(d.password ? 'Profile and password updated.' : 'Profile updated.');
+                profileForm.reset('current_password', 'password', 'password_confirmation');
+            },
+            onError: (errs) => toast.error(firstError(errs, 'Profile could not be saved. Please try again.')),
         });
     };
 
@@ -253,7 +265,11 @@ function GeneralTab({ profile, preferences }) {
             timetableStart: Number(data.timetableStart),
             timetableEnd: Number(data.timetableEnd),
         }));
-        prefForm.patch(R.preferences, { preserveScroll: true });
+        prefForm.patch(R.preferences, {
+            preserveScroll: true,
+            onSuccess: () => toast.success('Preferences saved.'),
+            onError: (errs) => toast.error(firstError(errs, 'Preferences could not be saved. Please try again.')),
+        });
     };
 
     const hours = Array.from({ length: 17 }, (_, i) => i + 5); // 5..21
@@ -271,6 +287,22 @@ function GeneralTab({ profile, preferences }) {
                             <Field id="p-email" label="Email (used to sign in)" error={pErr('email')}>
                                 <Input id="p-email" type="text" value={profileForm.data.email} onChange={(e) => setP('email', e.target.value)} className="border-[#D8E0E8]" aria-invalid={!!pErr('email')} />
                             </Field>
+                            <Field
+                                id="p-recovery" label="Recovery email"
+                                hint="Used to send the 6-digit code when you forget your password."
+                                error={pErr('recovery_email')}
+                            >
+                                <Input
+                                    id="p-recovery" type="email" autoComplete="email" placeholder="you@example.com"
+                                    value={profileForm.data.recovery_email} onChange={(e) => setP('recovery_email', e.target.value)}
+                                    className="border-[#D8E0E8]" aria-invalid={!!pErr('recovery_email')}
+                                />
+                            </Field>
+                            {!profileForm.data.recovery_email.trim() && (
+                                <Notice tone="warn">
+                                    No recovery email is saved. Without one, you cannot reset a forgotten password.
+                                </Notice>
+                            )}
                         </div>
 
                         <div className="space-y-4 lg:border-l lg:border-[#D8E0E8] lg:pl-6">
@@ -417,7 +449,10 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
         if (rest.length) toast.error(rest[0]);
     };
 
-    const setActive = (y) => router.patch(R.activate(y), {}, reqOpts());
+    const setActive = (y) => router.patch(R.activate(y), {}, reqOpts({
+        onSuccess: () => toast.success(`S.Y. ${y.name} is now the active school year.`),
+        onError: (errs) => toast.error(firstError(errs, 'The school year could not be activated.')),
+    }));
 
     const configs = {
         year: {
@@ -515,8 +550,9 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
     const submit = (values) => {
         setServerErrors({});
         const fieldIds = cfg.fields.map((f) => f.id);
+        const message = form.kind === 'copy' ? 'Sections copied.' : `${NOUN[form.kind]} ${form.item ? 'saved' : 'added'}.`;
         cfg.save(values, form.item, reqOpts({
-            onSuccess: () => setForm(null), // the success toast comes from the server flash message
+            onSuccess: () => { setForm(null); toast.success(message); },
             onError: (errs) => handleErrors(errs, fieldIds),
         }));
     };
@@ -538,8 +574,8 @@ function AcademicTab({ years, periods, levels, sections, subjects }) {
             subject: () => R.subject(item),
         }[kind]();
         router.delete(url, reqOpts({
-            onSuccess: () => setToDelete(null),
-            onError: (errs) => { setToDelete(null); toast.error(Object.values(errs)[0] ?? 'This item could not be removed.'); },
+            onSuccess: () => { setToDelete(null); toast.success(`${NOUN[kind]} removed.`); },
+            onError: (errs) => { setToDelete(null); toast.error(firstError(errs, 'This item could not be removed.')); },
         }));
     };
 
@@ -694,7 +730,7 @@ function RestoreDialog({ target, onClose }) {
             forceFormData: !!target.file,
             preserveScroll: true,
             onStart: () => setPhase('working'),
-            onSuccess: () => setPhase('done'),
+            onSuccess: () => { setPhase('done'); toast.success('Your data was restored.'); },
             onError: (errs) => {
                 setPhase('form');
                 setPasswordError(errs.password ?? '');
@@ -800,7 +836,7 @@ function BackupTab({ backups, storageUsage, settings }) {
             preserveScroll: true,
             onStart: () => setCreating(true),
             onFinish: () => setCreating(false),
-            onSuccess: () => { setPw({ password: '', confirm: '' }); setPwErrors({}); },
+            onSuccess: () => { setPw({ password: '', confirm: '' }); setPwErrors({}); toast.success('Backup created.'); },
             onError: (errs2) => {
                 setPwErrors({ password: errs2.password });
                 if (errs2.backup) toast.error(errs2.backup);
@@ -813,7 +849,7 @@ function BackupTab({ backups, storageUsage, settings }) {
             preserveScroll: true,
             onStart: () => setVerifying(b.id),
             onFinish: () => setVerifying(null),
-            onSuccess: () => { setVerifyTarget(null); setVerifyError(''); },
+            onSuccess: () => { setVerifyTarget(null); setVerifyError(''); toast.success('Backup verified. It can be restored.'); },
             onError: (errs) => {
                 const msg = errs.password ?? errs.backup ?? 'This backup could not be verified.';
                 if (b.encrypted) setVerifyError(msg); else toast.error(msg);
@@ -841,6 +877,7 @@ function BackupTab({ backups, storageUsage, settings }) {
         setAuto(next);
         router.put(R.backups(null, 'auto'), next, {
             preserveScroll: true,
+            onSuccess: () => toast.success('Automatic backup settings saved.'),
             onError: () => {
                 setAuto({ enabled: settings.enabled, frequency: settings.frequency, keep: String(settings.keep) });
                 toast.error('Automatic backup settings could not be saved.');
@@ -853,7 +890,7 @@ function BackupTab({ backups, storageUsage, settings }) {
             preserveScroll: true,
             onStart: () => setDeleting(true),
             onFinish: () => setDeleting(false),
-            onSuccess: () => setToDelete(null),
+            onSuccess: () => { setToDelete(null); toast.success('Backup deleted.'); },
             onError: () => { setToDelete(null); toast.error('The backup could not be deleted.'); },
         });
     };
@@ -1004,7 +1041,7 @@ function BackupTab({ backups, storageUsage, settings }) {
                         preserveScroll: true,
                         onStart: () => { setFolderBusy(true); setFolderErrors({}); },
                         onFinish: () => setFolderBusy(false),
-                        onSuccess: () => setFolderOpen(false),
+                        onSuccess: () => { setFolderOpen(false); toast.success('Backup folder changed.'); },
                         onError: (errs) => setFolderErrors(errs),
                     })}
                 />
@@ -1025,7 +1062,7 @@ function BackupTab({ backups, storageUsage, settings }) {
    ===================================================================== */
 
 export default function Settings({
-    profile = { name: '', email: '' },
+    profile = { name: '', email: '', recovery_email: '' },
     preferences = {
         schoolName: '', teacherTitle: 'Teacher I', landing: 'dashboard',
         timeFormat: '12h', timetableStart: 7, timetableEnd: 17, autoLock: '15',
@@ -1039,18 +1076,12 @@ export default function Settings({
     storageUsage = { database: 0, files: 0 },
     backupSettings = { enabled: true, frequency: 'daily', keep: '10', folder: '' },
 }) {
-    const { flash } = usePage().props;
     const [tab, setTab] = useState('general');
     const tabs = [
         { id: 'general', label: 'Profile & preferences' },
         { id: 'academic', label: 'Academic setup' },
         { id: 'backup', label: 'Backup & restore' },
     ];
-
-    // Success messages from the server (back()->with('success', ...)).
-    useEffect(() => {
-        if (flash?.success) toast.success(flash.success);
-    }, [flash]);
 
     return (
         <AppLayout title="Settings & Backup" description="Your account, school year setup and data protection.">

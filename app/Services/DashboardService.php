@@ -109,36 +109,46 @@ class DashboardService
             ])->values()->all();
     }
 
-    private function taskRow(Task $t, Carbon $today): array {
-        
-        $due = $this->dateString($t->due_date);
+  private function taskRow(Task $t, Carbon $today): array
+{
+    $due = $this->dateString($t->due_date);
 
-        return [
-            'id'       => $t->id,
-            'title'    => $t->title,
-            'category' => Str::headline((string) $t->category),
-            'priority' => Str::headline((string) $t->priority),
-            'due'      => $due,
-            'status'   => $this->statusLabel($t->status, $due, $today),
-        ];
+    return [
+        'id'       => $t->id,
+        'title'    => $t->title,
+        'category' => Str::headline($this->str($t->category)),
+        'priority' => Str::headline($this->str($t->priority)),
+        'due'      => $due,
+        'status'   => $this->statusLabel($this->str($t->status), $due, $today),
+    ];
+}
+
+
+   private function statusLabel(string $status, ?string $due, Carbon $today): string
+{
+    $label = Str::headline($status);   // "in_progress" -> "In Progress"
+
+    if (strcasecmp($label, 'Completed') === 0) {
+        return 'Completed';
+    }
+    if ($due && Carbon::parse($due)->lt($today)) {
+        return 'Overdue';
     }
 
-    private function statusLabel(?string $status, ?string $due, Carbon $today): string {
-
-        $label = Str::headline((string) $status);   // "in_progress" -> "In Progress"
-
-        if (strcasecmp($label, 'Completed') === 0) {
-            return 'Completed';
-        }
-        if ($due && Carbon::parse($due)->lt($today)) {
-            return 'Overdue';
-        }
-
-        return $label !== '' ? $label : 'Pending';
-    }
+    return $label !== '' ? $label : 'Pending';
+}
 
     private function dateString(mixed $value): ?string
     {
         return $value ? Carbon::parse($value)->toDateString() : null;
     }
+
+    /** Enum (or plain string) -> its string value. */
+private function str(mixed $v): string
+{
+    return $v instanceof \BackedEnum ? (string) $v->value : (string) $v;
+}
+
+
+
 }

@@ -14,32 +14,27 @@ class ProfileService
      *
      * @return array{passwordChanged: bool, emailChanged: bool}
      */
-    public function update(User $user, array $input): array
-    {
-        $user->fill([
-            'name'  => $input['name'],
-            'email' => $input['email'],
-        ]);
+ public function update(User $user, array $input): array
+{
+    $user->fill([
+        'name'           => $input['name'],
+        'email'          => $input['email'],
+        'recovery_email' => $input['recovery_email'] ?? null,
+    ]);
 
-        $emailChanged = $user->isDirty('email');
+    $passwordChanged = ! empty($input['password']);
 
-        if ($emailChanged) {
-            $user->email_verified_at = null;
-        }
-
-        $passwordChanged = ! empty($input['password']);
-
-        if ($passwordChanged) {
-            $user->password = Hash::make($input['password']);
-        }
-
-        $user->save();
-
-        return [
-            'passwordChanged' => $passwordChanged,
-            'emailChanged'    => $emailChanged,
-        ];
+    if ($passwordChanged) {
+        $user->password = $input['password']; // the 'hashed' cast hashes it
     }
+
+    $user->save();
+
+    return [
+        'passwordChanged' => $passwordChanged,
+        'emailChanged'    => $user->wasChanged('email'),
+    ];
+}
 
     /** Permanently delete the login account. */
     public function delete(User $user): void

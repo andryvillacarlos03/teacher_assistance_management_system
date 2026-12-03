@@ -34,9 +34,10 @@ class SettingsController extends Controller
         $user = $request->user();
 
         return Inertia::render('SettingsAndBackup', [
-            'profile' => [
-                'name'  => $user->name,
+           'profile' => [
+                'name' => $user->name,
                 'email' => $user->email,
+                'recovery_email' => $user->recovery_email,
             ],
             'preferences' => $this->preferences->get($user),
 

@@ -1,4 +1,4 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { Loader2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import GuestLayout from '@/layouts/GuestLayout';
 
-export default function Login() {
+export default function Login({ status = null }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
@@ -23,6 +23,12 @@ export default function Login() {
         <GuestLayout title="Welcome back" description="Sign in to open your teaching workspace.">
             <Head title="Log in" />
 
+            {status && (
+                <div role="status" className="mb-4 rounded-md bg-[#E8F3F1] px-3 py-2 text-sm text-[#2E8B65]">
+                    {status}
+                </div>
+            )}
+
             <form onSubmit={submit} className="space-y-4" noValidate>
                 <div className="space-y-2">
                     <Label htmlFor="email">User Name</Label>
@@ -35,7 +41,12 @@ export default function Login() {
                 </div>
 
                 <div className="space-y-2">
-                    <Label htmlFor="password">Password</Label>
+                    <div className="flex items-center justify-between">
+                        <Label htmlFor="password">Password</Label>
+                        <Link href="/forgot-password" className="text-sm text-primary hover:underline">
+                            Forgot password?
+                        </Link>
+                    </div>
                     <Input
                         id="password" type="password" autoComplete="current-password"
                         value={data.password} onChange={(e) => setData('password', e.target.value)}
