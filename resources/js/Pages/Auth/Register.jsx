@@ -37,7 +37,7 @@ export default function Register() {
                 </div>
 
                 <div className="space-y-2">
-                    <Label htmlFor="email">Email</Label>
+                    <Label htmlFor="email">User Name</Label>
                     <Input
                         id="email" type="email" autoComplete="username"
                         value={data.email} onChange={(e) => setData('email', e.target.value)}

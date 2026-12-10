@@ -30,7 +30,11 @@ export default function ResetPassword({ email = '' }) {
                     <Label htmlFor="email">Email</Label>
                     <Input
                         id="email" type="text" autoComplete="email"
-                        value={data.email} onChange={(e) => setData('email', e.target.value)}
+                        value={data.email}
+                        readOnly
+                        tabIndex={-1}
+                        className="cursor-not-allowed bg-muted text-muted-foreground"
+                        aria-readonly="true"
                         aria-invalid={!!errors.email}
                     />
                     {errors.email && <p className="text-sm text-destructive">{errors.email}</p>}

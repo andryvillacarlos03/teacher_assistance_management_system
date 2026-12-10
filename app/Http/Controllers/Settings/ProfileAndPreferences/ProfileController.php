@@ -9,15 +9,15 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redirect;
 
-class ProfileController extends Controller
-{
+class ProfileController extends Controller {
+
     public function __construct(private ProfileService $profile) {}
 
     /**
      * Update profile details and, optionally, the password in one request.
      */
-    public function update(UpdateProfileRequest $request): RedirectResponse
-    {
+    public function update(UpdateProfileRequest $request): RedirectResponse {
+        
         $result = $this->profile->update($request->user(), $request->validated());
 
         $message = $result['passwordChanged']
@@ -30,8 +30,8 @@ class ProfileController extends Controller
     /**
      * Delete the user's account.
      */
-    public function destroy(Request $request): RedirectResponse
-    {
+    public function destroy(Request $request): RedirectResponse {
+
         $request->validate([
             'password' => ['required', 'current_password'],
         ]);

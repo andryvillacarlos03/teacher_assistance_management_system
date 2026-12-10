@@ -8,10 +8,10 @@ use App\Models\User;
 use App\Http\Controllers\LessonPlan\LessonPlanController;
 use App\Http\Controllers\Material\MaterialController;
 use App\Http\Controllers\Dashboard\DashboardController;
-
+    
 Route::get('/', function () {
 
-    if(User::exists()) {
+    if(! User::exists()) {
        return redirect()->route('register');
     }
 
