@@ -9,6 +9,10 @@ import GuestLayout from '@/layouts/GuestLayout';
 
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
+const inputClass =
+    'border-[#D8E0E8] bg-white text-[#17324D] placeholder:text-[#607184] ' +
+    'focus-visible:border-[#247A73] focus-visible:ring-2 focus-visible:ring-[#E6B85C]/60';
+
 export default function ForgotPassword() {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({ email: '' });
     const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
@@ -57,7 +61,7 @@ export default function ForgotPassword() {
                 )}
 
                 <div className="space-y-2">
-                    <Label htmlFor="email">Recovery email</Label>
+                    <Label htmlFor="email" className="text-[#17324D]">Recovery email</Label>
                     <Input
                         id="email" type="email" inputMode="email" autoComplete="email"
                         autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus
@@ -66,23 +70,28 @@ export default function ForgotPassword() {
                         onChange={(e) => { setData('email', e.target.value); if (errors.email) clearErrors('email'); }}
                         aria-invalid={!!errors.email}
                         aria-describedby="email-hint"
+                        className={inputClass}
                     />
                     {errors.email ? (
-                        <p className="text-sm text-destructive" role="alert">{errors.email}</p>
+                        <p className="text-sm text-[#C65353]" role="alert">{errors.email}</p>
                     ) : (
-                        <p id="email-hint" className="text-xs text-muted-foreground">
+                        <p id="email-hint" className="text-xs text-[#607184]">
                             This is the email you saved under Settings → Profile. Not your sign-in name.
                         </p>
                     )}
                 </div>
 
-                <Button type="submit" className="w-full" disabled={processing || !online}>
+                <Button
+                    type="submit"
+                    disabled={processing || !online}
+                    className="w-full bg-[#247A73] text-white hover:bg-[#1d6660] focus-visible:ring-2 focus-visible:ring-[#E6B85C]"
+                >
                     {processing && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}
                     {processing ? 'Sending code…' : 'Send code'}
                 </Button>
 
                 <p className="text-center text-sm">
-                    <Link href="/login" className="inline-flex items-center gap-1 text-primary hover:underline">
+                    <Link href="/login" className="inline-flex items-center gap-1 text-[#247A73] hover:underline">
                         <ArrowLeft className="size-3.5" aria-hidden />Back to log in
                     </Link>
                 </p>
